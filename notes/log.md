@@ -140,3 +140,25 @@
   d ~ +0.5 W on seeds 0, 3, 4), so left_frac 0.96 is a lane bias, not a per-box choice. Human pass
   offsets are clearly bimodal (humps near +-4.5); the CNN's are a hump near +5 plus a smear across
   the middle (its hits). Steering: same range, but the CNN steers 5x more on clear straights.
+
+## 2026-11-27
+- Evaluation seeds split: SPLITS = {"dev": 0-49, "test": 500-599} in model_testing/evaluate.py.
+  rollout defaults to all of dev (--episodes N = the first N, e.g. 10 for a quick check); test is
+  for final claims only, since checking it after every change tunes the models to its tracks.
+  600-999 are an untouched reserve. run.json records the split; report compares one split's model
+  runs (default dev) plus the human baseline. Same seeds for every model = paired comparison:
+  track difficulty cancels. Fixed eval seeds don't remove training noise (firsttest.py doesn't
+  seed torch): train 2-3 seeds per config before trusting a small difference.
+- One lap per episode. The env only ends a lap with > 95% of tiles (or all of them); otherwise the
+  car keeps driving and collects missed tiles on a second lap. drive() now updates the progress
+  frontier live (advance(), shared with the metrics) and ends the episode as lap_incomplete when
+  the frontier completes a lap the env didn't count, or stalled after 500 steps without progress.
+  time_limit (2000) is only a safety net. Test: a centerline follower with 10 tiles pre-marked
+  visited and lap_complete_percent=1.0 stops exactly at the start line. Gotcha: CarRacing also
+  finishes the lap when every tile is visited, whatever lap_complete_percent is.
+- Effect on firsttest.pth, seeds 0-9 (scratch run, not kept): 8 lap_incomplete, 1 stalled, 1
+  off_playfield, 0 time limits (was 6). Seeds 3 and 4, which previously "finished" with 100% of
+  tiles, cover 94% in one lap: the env had let them collect the rest after the start line
+  (1721 -> 1374 and 1474 -> 1384 steps). tiles_frac 0.88 -> 0.81. evals/firsttest (old rules, no
+  split) is skipped by report. The human baseline is unchanged: every demo ends at the env's own
+  lap_finished, just before the frontier completes the lap.

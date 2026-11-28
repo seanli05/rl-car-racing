@@ -15,26 +15,30 @@ class CNN(nn.Module):
         super().__init__()
         self.conv_layers = nn.Sequential(
             # in: 96x96x3
-            nn.Conv2d(in_channels=3, out_channels=16, stride=2, kernel_size=3, padding=1),
-            # 48x48x16
+            nn.Conv2d(in_channels=3, out_channels=16, kernel_size=3, padding=1),
+            # 96x96x16
             nn.ReLU(),
             nn.MaxPool2d(kernel_size=2, stride=2),
-            # 24x24x16
+            # 48x48x16
 
             nn.Conv2d(in_channels=16, out_channels=32, kernel_size=3, padding=1),
-            # 24x24x32
+            # 48x48x32
             nn.ReLU(),
-            nn.MaxPool2d(kernel_size=2, stride=2)
-            #12x12x32
+            nn.MaxPool2d(kernel_size=2, stride=2),
+            #24x24x32
+
+            nn.Conv2d(in_channels=32, out_channels=64, kernel_size=3, padding=1),
+            # 12x12x64
+            nn.ReLU()
         )
 
         self.linear_head = nn.Sequential(
             nn.Flatten(),
-            nn.Linear(12*12*32, 512),
+            nn.Linear(12*12*64, 1024),
             nn.ReLU(),
-            nn.Linear(512, 32),
+            nn.Linear(1024, 128),
             nn.ReLU(),
-            nn.Linear(32, 1)
+            nn.Linear(128, 1)
         )
 
     def forward(self, x):

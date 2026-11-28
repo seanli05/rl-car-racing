@@ -12,8 +12,11 @@ from gymnasium.envs.box2d.car_racing import TRACK_WIDTH as W
 
 from il.episodes import car_state, end_reason, make_step, save_episode
 from il.speed_control import SpeedControl
+from il.teleop import FIRST_TRAIN_SEED
+from il.tune_speed_control import pursuit
 from model_testing.evaluate import (
-    centerline, drive, episode_metrics, frontier, mean_ci, proportion_ci, replay_demo, summarize,
+    SPLITS, STALL_STEPS, centerline, drive, episode_metrics, frontier, mean_ci, proportion_ci,
+    replay_demo, summarize,
 )
 
 SEED = 0
@@ -205,3 +208,37 @@ def test_drive_reads_state_before_the_step():
     env.reset(seed=SEED)
     assert tuple(ep["position"][0]) == tuple(env.unwrapped.car.hull.position), "step 0 = the start"
     assert len(ep["steer"]) == 50 and ep["end_reason"] == "time_limit"
+
+
+def test_splits_are_disjoint_evaluation_seeds():
+    dev, test = set(SPLITS["dev"]), set(SPLITS["test"])
+    assert not dev & test
+    assert max(dev | test) < FIRST_TRAIN_SEED, "demos are recorded on seeds >= FIRST_TRAIN_SEED"
+
+
+def test_one_lap_even_if_the_env_would_keep_going():
+    # The env finishes a lap only with > lap_complete_percent of tiles, or with every tile. Make
+    # neither possible, as for a car that skipped tiles: require 100% and mark 10 tiles as already
+    # visited, so they never count. A centerline follower must still stop after exactly one lap.
+    env = SpeedControl(gym.make("CarRacingObstacles-v0", lap_complete_percent=1.0, max_episode_steps=3000))
+
+    def steer(obs, t):
+        if t == 0:
+            for tile in env.unwrapped.road[100:110]:
+                tile.road_visited = True
+        return pursuit(env)[0]
+
+    ep = drive(env, SEED, steer)
+    assert ep["end_reason"] == "lap_incomplete"
+    n = len(ep["track"])
+    assert ep["tiles_visited"] == n - 10
+    i, u, _ = centerline(ep["track"], ep["position"])
+    assert frontier(i + u, n)[-1] == pytest.approx(n, abs=1), "stopped at the start line, not a lap later"
+
+
+def test_stalled_car_ends_early():
+    # Full left lock from the start: the car spins in circles and never makes progress.
+    env = SpeedControl(gym.make("CarRacingObstacles-v0", max_episode_steps=3000))
+    ep = drive(env, SEED, lambda obs, t: -1.0)
+    assert ep["end_reason"] == "stalled"
+    assert len(ep["steer"]) < 3 * STALL_STEPS
