@@ -2,6 +2,7 @@
 data/
 runs/
 videos/
+models/checkpoints/
 __pycache__/
 *.mp4
 .DS_Store

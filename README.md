@@ -105,8 +105,9 @@ Full measurements and reasoning are in `notes/log.md` (2026-10-15 and 2026-10-16
 re-simulated from their seeds and saved steering, so the baseline is directly comparable.
 
 ```bash
-python -m model_testing.evaluate rollout models.firsttest:CNN firsttest.pth --note "what changed"
-python -m model_testing.evaluate rollout models.firsttest:CNN firsttest.pth --episodes 10   # quick check
+python -m models.train models.cnn:CNN --name cnn-v2       # -> models/checkpoints/cnn-v2.pth + .json
+python -m model_testing.evaluate rollout models.cnn:CNN models/checkpoints/cnn-v2.pth --name cnn-v2 --note "what changed"
+python -m model_testing.evaluate rollout models.cnn:CNN models/checkpoints/cnn-v2.pth --name cnn-v2-quick --episodes 10
 python -m model_testing.evaluate human data/plain        # the human baseline -> evals/human/
 python -m model_testing.evaluate report                  # table of dev runs + evals/report.png
 ```
@@ -123,7 +124,7 @@ Metrics: `tiles_frac`, `wheels_on_road` (0-4), `hit_rate` (hits / obstacles reac
 steering|), `straight_steer` (mean |steering| on clear straights), `first_offroad_step` (first
 step with no wheel on the road) and `left_frac` (left / clean passes). Exact definitions are in the
 module docstring. Each run's `run.json` also records the model summary, checkpoint hash, git
-commit, a training sidecar (`<checkpoint>.json`, written by the training script) and a `--note`.
+commit, a training sidecar (`<checkpoint>.json`, written by `models/train.py`) and a `--note`.
 A state_dict only loads into its class, so evaluate right after training. With N = 10 the 95%
 intervals are wide; use `--episodes 50` for results worth logging.
 
@@ -131,7 +132,8 @@ intervals are wide; use `--episodes 50` for results worth logging.
 
 - `il/` — project code (`obstacles.py`, `speed_control.py`, `tune_speed_control.py`,
   `episodes.py`, `teleop.py`, `replay.py`)
-- `models/` — policies and the training dataset; `model_testing/` — watch and evaluate them
+- `models/` — policy classes, the training dataset and `train.py` (checkpoints go to the
+  git-ignored `models/checkpoints/`); `model_testing/` — watch and evaluate them
 - `evals/` — evaluation runs (metrics + metadata)
 - `tests/` — pytest tests
 - `docs/` — figures used in this README, and `commands.md`: a cheat sheet of every command

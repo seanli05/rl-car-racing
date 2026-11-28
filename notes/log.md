@@ -162,3 +162,19 @@
   (1721 -> 1374 and 1474 -> 1384 steps). tiles_frac 0.88 -> 0.81. evals/firsttest (old rules, no
   split) is skipped by report. The human baseline is unchanged: every demo ends at the env's own
   lap_finished, just before the frontier completes the lap.
+- Added models/train.py: one training loop for every model, run as
+  `python -m models.train module:Class --name NAME` (the same class spec as watch/evaluate, so the
+  sidecar can't mislabel the class, as copying firsttest.py into cnn.py did). Model files now only
+  define classes; the training blocks are gone. Each class defines loss(self, images, labels) -> the
+  batch-mean loss as a scalar tensor, so heads whose training isn't "output vs label" (Gaussian
+  NLL, flow matching: noise + t + a noised action as input) fit the same loop. Adam with --lr,
+  --epochs, --batch-size, --test-frac (whole episodes, split seed fixed at 0 so every run holds
+  out the same demos), --all-data (final model), --seed (torch: init + shuffling; exact on CPU).
+  Per-epoch train and test loss in the sidecar. Saves the last epoch's weights only.
+  Writes models/checkpoints/<name>.pth + .json (git-ignored; never overwrites). watch.load_policy
+  reuses its make_model. Kept deliberately small (~120 lines): your original training loop, a
+  test_loss function, the sidecar. tests/test_train.py: a tiny model with its own loss on 5 short
+  episodes: files and sidecar, checkpoint reloads, same seed -> identical weights, --all-data, no
+  overwrite.
+- models/cnn.py can't run yet: its third conv has no pooling, so the conv stack outputs 24x24x64
+  = 36864 features but the first Linear expects 12*12*64 = 9216.
