@@ -1,3 +1,5 @@
+import datetime
+import json
 import os
 import torch
 from torch import nn
@@ -49,7 +51,7 @@ if __name__ == "__main__":
     optimizer = optim.Adam(model.parameters(), lr=0.001)
 
 
-    train_files, test_files = split_episodes("data/plain", test_frac=0.2, seed=0)
+    train_files, test_files = split_episodes("data/plain", test_frac=0.1, seed=0)
     train = Episodes(train_files)
     test = Episodes(test_files)
     print(f"train: {len(train_files)} episodes, {len(train):,} frames | "
@@ -59,7 +61,7 @@ if __name__ == "__main__":
     test_loader = DataLoader(dataset=test, batch_size=256, shuffle=False)
 
 
-    num_epochs = 7
+    num_epochs = 10
     for epoch in range(num_epochs):
         model.train()
         running_loss = 0.0
@@ -77,5 +79,25 @@ if __name__ == "__main__":
 
         print(f"Epoch [{epoch+1}/{num_epochs}], Loss: {running_loss/len(train_loader):.7f}")
 
+    model.eval()
+    test_loss = 0.0
+    with torch.no_grad():
+        for images, labels in test_loader:
+            images, labels = images.to(device), labels.to(device)
+            test_loss += criterion(model(images), labels).item() * len(images)
+    test_loss /= len(test)
+    print(f"Test loss: {test_loss:.7f}")
 
     torch.save(model.state_dict(), "firsttest.pth")
+    # Sidecar: how these weights were made. The .pth holds only weights, and this is the only
+    # moment this information exists; model_testing/evaluate.py copies it into each eval run.
+    with open("firsttest.json", "w") as f:
+        json.dump({
+            "model": "models.firsttest:CNN",
+            "data": "data/plain",
+            "train_episodes": len(train_files), "train_frames": len(train),
+            "test_episodes": len(test_files), "test_frames": len(test),
+            "epochs": num_epochs, "lr": 0.001, "batch_size": 128, "loss": "mse",
+            "final_train_loss": running_loss / len(train_loader), "test_loss": test_loss,
+            "trained_at": datetime.datetime.now().isoformat(timespec="seconds"),
+        }, f, indent=2)

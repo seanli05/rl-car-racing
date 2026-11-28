@@ -1,0 +1,183 @@
+{
+  "name": "firsttest",
+  "created": "2026-11-22T22:31:32",
+  "note": "first MSE CNN (weights retrained 2026-11-18, no training sidecar)",
+  "policy": {
+    "kind": "model",
+    "model": "models.firsttest:CNN",
+    "parameters": 2381345,
+    "summary": "CNN(\n  (conv_layers): Sequential(\n    (0): Conv2d(3, 16, kernel_size=(3, 3), stride=(2, 2), padding=(1, 1))\n    (1): ReLU()\n    (2): MaxPool2d(kernel_size=2, stride=2, padding=0, dilation=1, ceil_mode=False)\n    (3): Conv2d(16, 32, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))\n    (4): ReLU()\n    (5): MaxPool2d(kernel_size=2, stride=2, padding=0, dilation=1, ceil_mode=False)\n  )\n  (linear_head): Sequential(\n    (0): Flatten(start_dim=1, end_dim=-1)\n    (1): Linear(in_features=4608, out_features=512, bias=True)\n    (2): ReLU()\n    (3): Linear(in_features=512, out_features=32, bias=True)\n    (4): ReLU()\n    (5): Linear(in_features=32, out_features=1, bias=True)\n  )\n)",
+    "checkpoint": "firsttest.pth",
+    "checkpoint_sha256": "78d27f250b9cb84f8f649f5bb266819c22e12ace110812be0a2022996a437f74",
+    "checkpoint_modified": "2026-11-18T14:16:42"
+  },
+  "training": null,
+  "eval": {
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ],
+    "env_id": "CarRacingObstacles-v0",
+    "target_speed": 35.0,
+    "k": 0.04,
+    "num_obstacles": 5,
+    "obstacle_size": 2.5,
+    "max_episode_steps": 2000,
+    "sampling_seed": null
+  },
+  "code": {
+    "commit": "cce34375c1036ebcc66e8d65dfa9c96b1877c04a",
+    "dirty": true
+  },
+  "metrics": {
+    "tiles_frac": {
+      "mean": 0.8815640040031963,
+      "low": 0.7089759584232151,
+      "high": 1.0541520495831775,
+      "n": 10
+    },
+    "wheels_on_road": {
+      "mean": 3.263470192819105,
+      "low": 2.8897079467150046,
+      "high": 3.6372324389232054,
+      "n": 10
+    },
+    "hit_rate": {
+      "mean": 0.37209302325581395,
+      "low": 0.2437613889377433,
+      "high": 0.5214046173472684,
+      "n": 43
+    },
+    "center_dev": {
+      "mean": 0.7357001015154928,
+      "low": 0.5840428585143881,
+      "high": 0.8873573445165975,
+      "n": 10
+    },
+    "jerk": {
+      "mean": 0.006337865123335132,
+      "low": 0.005888954111872913,
+      "high": 0.006786776134797351,
+      "n": 10
+    },
+    "straight_steer": {
+      "mean": 0.06387493162102517,
+      "low": 0.059110071169012623,
+      "high": 0.06863979207303772,
+      "n": 10
+    },
+    "first_offroad_step": {
+      "mean": 146.4,
+      "low": -34.154434901684596,
+      "high": 326.95443490168464,
+      "n": 10,
+      "never_left": 0
+    },
+    "left_frac": {
+      "mean": 0.9615384615384616,
+      "low": 0.811068230080416,
+      "high": 0.9931781910230102,
+      "n": 26
+    }
+  },
+  "end_reasons": {
+    "time_limit": 6,
+    "off_playfield": 1,
+    "lap_finished": 3
+  },
+  "steer_hist": {
+    "edges": [
+      -1.0,
+      -0.95,
+      -0.9,
+      -0.85,
+      -0.8,
+      -0.75,
+      -0.7,
+      -0.6499999999999999,
+      -0.6,
+      -0.55,
+      -0.5,
+      -0.44999999999999996,
+      -0.3999999999999999,
+      -0.35,
+      -0.29999999999999993,
+      -0.25,
+      -0.19999999999999996,
+      -0.1499999999999999,
+      -0.09999999999999998,
+      -0.04999999999999993,
+      0.0,
+      0.050000000000000044,
+      0.10000000000000009,
+      0.15000000000000013,
+      0.20000000000000018,
+      0.25,
+      0.30000000000000004,
+      0.3500000000000001,
+      0.40000000000000013,
+      0.4500000000000002,
+      0.5,
+      0.55,
+      0.6000000000000001,
+      0.6500000000000001,
+      0.7000000000000002,
+      0.75,
+      0.8,
+      0.8500000000000001,
+      0.9000000000000001,
+      0.9500000000000002,
+      1.0
+    ],
+    "counts": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      26,
+      93,
+      151,
+      394,
+      1124,
+      1695,
+      2937,
+      3388,
+      3431,
+      2963,
+      1479,
+      151,
+      160,
+      11,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  }
+}

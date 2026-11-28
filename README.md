@@ -98,11 +98,42 @@ python -m il.tune_speed_control replay --k 0.1 --seed 3   # MP4 in videos/; --re
 
 Full measurements and reasoning are in `notes/log.md` (2026-10-15 and 2026-10-16).
 
+## Evaluating a policy
+
+`model_testing/evaluate.py` drives a policy headlessly and records 8 metrics in
+`evals/<run name>/` (committed: a few KB per run). The human demos go through the same code,
+re-simulated from their seeds and saved steering, so the baseline is directly comparable.
+
+```bash
+python -m model_testing.evaluate rollout models.firsttest:CNN firsttest.pth --note "what changed"
+python -m model_testing.evaluate rollout models.firsttest:CNN firsttest.pth --episodes 10   # quick check
+python -m model_testing.evaluate human data/plain        # the human baseline -> evals/human/
+python -m model_testing.evaluate report                  # table of dev runs + evals/report.png
+```
+
+Every model is evaluated on the same tracks: the `dev` split (seeds 0-49, the default) after every
+training run, and the `test` split (seeds 500-599, `--split test`) only for final claims, so the
+models never get tuned to it. Demos are recorded on seeds >= 1000, so no evaluation track is ever
+a training track. Each episode is one lap: it ends when the car is back at the start (in order),
+whether or not the env counts the lap (> 95% of tiles), so a car never gets a second lap to pick
+up the tiles it missed. A car making no progress for 10 s ends as `stalled`.
+
+Metrics: `tiles_frac`, `wheels_on_road` (0-4), `hit_rate` (hits / obstacles reached),
+`center_dev` (mean |offset| / road half-width, outside obstacle zones), `jerk` (mean |change in
+steering|), `straight_steer` (mean |steering| on clear straights), `first_offroad_step` (first
+step with no wheel on the road) and `left_frac` (left / clean passes). Exact definitions are in the
+module docstring. Each run's `run.json` also records the model summary, checkpoint hash, git
+commit, a training sidecar (`<checkpoint>.json`, written by the training script) and a `--note`.
+A state_dict only loads into its class, so evaluate right after training. With N = 10 the 95%
+intervals are wide; use `--episodes 50` for results worth logging.
+
 ## Layout
 
 - `il/` — project code (`obstacles.py`, `speed_control.py`, `tune_speed_control.py`,
   `episodes.py`, `teleop.py`, `replay.py`)
+- `models/` — policies and the training dataset; `model_testing/` — watch and evaluate them
+- `evals/` — evaluation runs (metrics + metadata)
 - `tests/` — pytest tests
-- `docs/` — figures used in this README
+- `docs/` — figures used in this README, and `commands.md`: a cheat sheet of every command
 - `notes/log.md` — lab notebook
 - `data/`, `runs/`, `videos/` — demonstrations, training runs, recordings (git-ignored)
