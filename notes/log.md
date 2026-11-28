@@ -99,3 +99,44 @@
   edit to a saved frame is caught at that exact step. --view obs plays the saved frames instead
   (no simulation). Plays at the recorded fps unless --fps. test_episodes' replay test now uses
   make_env, so it covers the function the script relies on.
+
+## 2026-11-22
+- Added model_testing/evaluate.py: headless evaluation. `rollout` drives a model on seeds 0..N-1
+  (same tracks for every model), `human` re-drives the demos with their saved steering (exact:
+  deterministic env; asserts the path matches the saved positions), `report` prints a table and
+  draws evals/report.png. Both go through one drive() loop; only the steering source differs.
+  Episodes aren't kept: each run is evals/<name>/ (committed) with run.json (model summary =
+  str(model) + param count, checkpoint sha256, training sidecar <checkpoint>.json if present, git
+  commit + dirty flag, eval config, --note, summary metrics, steering histogram), episodes.csv and
+  obstacles.csv. A state_dict only loads into its class, so evaluate right after training.
+  firsttest.py now also computes the test loss and writes firsttest.json (the sidecar).
+- Metrics (8; d = signed offset from the centerline, + = left; W = 6.67; obstacle zone = 60 units
+  before to 10 after a box): tiles_frac; wheels_on_road (mean # wheels touching a tile, the env's
+  own test: per-wheel w.tiles); hit_rate (hits / reached, pooled); center_dev (mean |d|/W outside
+  zones); jerk (mean |dsteer|); straight_steer (mean |steer| on clear straights, curvature test from
+  il/obstacles.py); first_offroad_step (first step with no wheel on a tile; censored at T);
+  left_frac (left / clean passes, pooled). Obstacle outcome at the first step the in-order progress
+  frontier passes the box: hit (env flag) / off_road (no wheel on road) / left / right by d_obs.
+  The frontier only advances 0-10 points per step, so reversing or cutting across the grass isn't
+  progress. off_road was added after a CNN run "passed right" at d_obs = -50 from the grass.
+- Stats: per-episode metrics mean +- t * std / sqrt(N) (hard-coded t table, no scipy); pooled
+  proportions with a Wilson interval (doesn't collapse to 0 width at 0/n: human 4/255 hits ->
+  [0.01, 0.04]). The t interval ignores bounds (tiles_frac CI reaches 1.05; first_offroad_step's
+  goes negative): a symmetric interval on skewed, bounded data. N = 10 is for quick checks.
+- First comparison, firsttest.pth (weights retrained 2026-11-18, no sidecar; N = 10) vs human (all
+  51 demos in data/plain):
+    metric              firsttest            human
+    tiles_frac          0.88 [0.71, 1.05]    1.00
+    wheels_on_road      3.26 [2.89, 3.64]    4.00
+    hit_rate            0.37 [0.24, 0.52]    0.02 [0.01, 0.04]
+    center_dev          0.74 [0.58, 0.89]    0.20 [0.20, 0.21]
+    jerk                0.0063               0.0049
+    straight_steer      0.064                0.013
+    first_offroad_step  146 (0/10 never)     1424 (51/51 never left the road)
+    left_frac           0.96 [0.81, 0.99]    0.53 [0.47, 0.59]
+  Laps finished 3/10 (6 time limits, 1 off the playfield) vs 51/51.
+- Reading it: the CNN leaves the road at steps 46-48 in 8/10 episodes: it steers left (to -0.34)
+  during the start zoom-in and drifts off. Overall it drives in the left half (~90% of steps, mean
+  d ~ +0.5 W on seeds 0, 3, 4), so left_frac 0.96 is a lane bias, not a per-box choice. Human pass
+  offsets are clearly bimodal (humps near +-4.5); the CNN's are a hump near +5 plus a smear across
+  the middle (its hits). Steering: same range, but the CNN steers 5x more on clear straights.

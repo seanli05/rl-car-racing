@@ -98,10 +98,34 @@ python -m il.tune_speed_control replay --k 0.1 --seed 3   # MP4 in videos/; --re
 
 Full measurements and reasoning are in `notes/log.md` (2026-10-15 and 2026-10-16).
 
+## Evaluating a policy
+
+`model_testing/evaluate.py` drives a policy headlessly on evaluation seeds 0..N-1 (the same tracks
+for every model) and records 8 metrics in `evals/<run name>/` (committed: a few KB per run). The
+human demos go through the same code, re-simulated from their seeds and saved steering, so the
+baseline is directly comparable.
+
+```bash
+python -m model_testing.evaluate rollout models.firsttest:CNN firsttest.pth --note "what changed"
+python -m model_testing.evaluate human data/plain        # the human baseline -> evals/human/
+python -m model_testing.evaluate report                  # table of all runs + evals/report.png
+```
+
+Metrics: `tiles_frac`, `wheels_on_road` (0-4), `hit_rate` (hits / obstacles reached),
+`center_dev` (mean |offset| / road half-width, outside obstacle zones), `jerk` (mean |change in
+steering|), `straight_steer` (mean |steering| on clear straights), `first_offroad_step` (first
+step with no wheel on the road) and `left_frac` (left / clean passes). Exact definitions are in the
+module docstring. Each run's `run.json` also records the model summary, checkpoint hash, git
+commit, a training sidecar (`<checkpoint>.json`, written by the training script) and a `--note`.
+A state_dict only loads into its class, so evaluate right after training. With N = 10 the 95%
+intervals are wide; use `--episodes 50` for results worth logging.
+
 ## Layout
 
 - `il/` — project code (`obstacles.py`, `speed_control.py`, `tune_speed_control.py`,
   `episodes.py`, `teleop.py`, `replay.py`)
+- `models/` — policies and the training dataset; `model_testing/` — watch and evaluate them
+- `evals/` — evaluation runs (metrics + metadata)
 - `tests/` — pytest tests
 - `docs/` — figures used in this README
 - `notes/log.md` — lab notebook
