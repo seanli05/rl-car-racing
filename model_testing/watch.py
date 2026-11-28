@@ -15,7 +15,6 @@ Keys: Space pauses, Enter skips to the next track, Esc quits.
 """
 
 import argparse
-import importlib
 
 import gymnasium as gym
 import numpy as np
@@ -26,17 +25,17 @@ from il.episodes import end_reason
 from il.speed_control import TARGET_SPEED, SpeedControl
 from il.teleop import BAR_H, FIRST_TRAIN_SEED, VIEW_H, VIEW_W, draw
 from models.dataset import preprocess
+from models.train import make_model
 
 
 def load_policy(spec, checkpoint, device):
     """Build the model class named by "module:Class" and load its weights (a state_dict file).
 
     A state_dict holds only the weights, not the architecture, so we need the class to rebuild the
-    network before loading into it. Importing the module must not train: keep training code under
-    `if __name__ == "__main__":`.
+    network before loading into it. Model files only define classes (training is models/train.py),
+    so importing one is cheap.
     """
-    module_name, class_name = spec.split(":")
-    model = getattr(importlib.import_module(module_name), class_name)()
+    model = make_model(spec)
     model.load_state_dict(torch.load(checkpoint, map_location=device))
     return model.to(device).eval()  # eval(): dropout/batchnorm switch to inference behavior
 

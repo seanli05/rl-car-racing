@@ -7,10 +7,10 @@ Run everything from the repo root. Either `source .venv/bin/activate` once per t
 
 ```bash
 .venv/bin/python -m il.teleop --record data/plain                  # 1. record demos
-.venv/bin/python -m models.firsttest                               # 2. train -> firsttest.pth + firsttest.json
-.venv/bin/python -m model_testing.watch models.firsttest:CNN firsttest.pth          # 3. look at it drive
-.venv/bin/python -m model_testing.evaluate rollout models.firsttest:CNN firsttest.pth \
-    --name <run-name> --note "what changed"                        # 4. evaluate on the dev seeds (~8 min)
+.venv/bin/python -m models.train models.cnn:CNN --name cnn-v2      # 2. train -> models/checkpoints/cnn-v2.pth + .json
+.venv/bin/python -m model_testing.watch models.cnn:CNN models/checkpoints/cnn-v2.pth   # 3. look at it drive
+.venv/bin/python -m model_testing.evaluate rollout models.cnn:CNN models/checkpoints/cnn-v2.pth \
+    --name cnn-v2 --note "what changed"                            # 4. evaluate on the dev seeds (~8 min)
 .venv/bin/python -m model_testing.evaluate report                  # 5. compare with earlier runs
 ```
 
@@ -45,15 +45,23 @@ changes, the checkpoint can't be evaluated again.
 `watch` keys: **Space** pauses, **Enter** skips to the next track, **Esc** quits. `--seed` picks the
 first evaluation track (0-999), so you can watch exactly the track where an eval run went wrong.
 
-## Training
+## Training (`models/train.py`)
 
 ```bash
-.venv/bin/python -m models.firsttest
+.venv/bin/python -m models.train models.cnn:CNN --name cnn-v2                       # defaults: 7 epochs, lr 1e-3
+.venv/bin/python -m models.train models.cnn:CNN --name cnn-v2 --epochs 10 --lr 3e-4 --batch-size 64
+.venv/bin/python -m models.train models.cnn:CNN --name cnn-v2 --seed 1             # same config, other init
+.venv/bin/python -m models.train models.cnn:CNN --name cnn-v2-final --all-data     # no held-out demos
 ```
 
-It writes `firsttest.pth` (the weights) and `firsttest.json` (the training sidecar: data, epochs,
-lr, losses) in the repo root. Copying the script to a new model file? Change its output names and
-its `"model"` field, or it overwrites and mislabels `firsttest`'s.
+- Writes `models/checkpoints/<name>.pth` (weights) and `<name>.json` (the sidecar: every setting,
+  per-epoch train/test loss). `evaluate` copies the sidecar into its run.
+  Checkpoints are git-ignored; `--name` must be new.
+- Model files (`models/cnn.py`, ...) only define classes. Each class needs a
+  `loss(self, images, labels)` method returning the batch-mean loss as a scalar tensor.
+- Choose settings with the held-out loss (the default 20% of demo episodes), then train the model
+  you log with `--all-data`. Before trusting a small difference between configs, train 2-3
+  `--seed`s of each.
 
 ## Evaluating (`model_testing/evaluate.py`)
 
