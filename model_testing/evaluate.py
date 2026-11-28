@@ -5,8 +5,8 @@ Commands:
   human    re-drive the demos in a dataset folder with their recorded steering: the baseline
   report   table of runs + evals/report.png (metrics across runs, pass-offset and steering histograms)
 
-  .venv/bin/python -m model_testing.evaluate rollout models.firsttest:CNN firsttest.pth --note "first CNN"
-  .venv/bin/python -m model_testing.evaluate rollout models.firsttest:CNN firsttest.pth --episodes 10  # quick
+  .venv/bin/python -m model_testing.evaluate rollout firsttest --note "first CNN"   # -> evals/firsttest/
+  .venv/bin/python -m model_testing.evaluate rollout firsttest --episodes 10        # -> evals/firsttest-10ep/
   .venv/bin/python -m model_testing.evaluate human data/plain
   .venv/bin/python -m model_testing.evaluate report                 # every dev run + the human baseline
   .venv/bin/python -m model_testing.evaluate report --split test
@@ -33,9 +33,10 @@ the env is deterministic, and the car's path is checked against the saved positi
 
 Episodes themselves are not kept. Each run is a folder of small, committed files:
   evals/<name>/run.json       what was evaluated (model summary, checkpoint sha256, training sidecar
-                              <checkpoint>.json if present, git commit, eval config, note) + summary
+                              <checkpoint>.json, git commit, eval config, note) + summary
   evals/<name>/episodes.csv   one row per episode
   evals/<name>/obstacles.csv  one row per obstacle: outcome (left/right/hit/off_road/not_reached), d_obs
+  evals/<name>/seed0.gif      rollout only: the first 10 s of seed 0, for the dashboard (dashboard/)
 run.json records the split and the exact seeds; report only compares runs of one split. A
 state_dict can only be loaded into its class, so evaluate a model right after training it.
 
@@ -77,7 +78,7 @@ from il.episodes import end_reason, env_config, load_episode
 from il.obstacles import MAX_CURVATURE
 from il.replay import make_env as make_env_from_meta
 from il.speed_control import SpeedControl
-from model_testing.watch import act, load_policy
+from model_testing.watch import act, load_checkpoint
 from models.dataset import episode_files
 
 EVALS_DIR = Path("evals")
@@ -453,13 +454,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("rollout", help="evaluate a model on the seeds of a split")
-    p.add_argument("model", help='model class as "module:Class", e.g. models.firsttest:CNN')
-    p.add_argument("checkpoint", help="state_dict file, e.g. firsttest.pth")
+    p.add_argument("checkpoint", help="checkpoint name: models/checkpoints/<name>.pth (from models.train)")
     p.add_argument("--split", choices=list(SPLITS), default="dev")
     p.add_argument("--episodes", type=int, help="only the first N seeds of the split (e.g. 10: quick check)")
-    p.add_argument("--name", help="run folder name (default: <checkpoint stem>-<date>-<time>)")
+    p.add_argument("--name", help="run folder name (default: the checkpoint name, + -test / -<N>ep)")
     p.add_argument("--note", default="", help='what changed, e.g. "added dropout"')
     p.add_argument("--max-episode-steps", type=int, default=2000)
+    p.add_argument("--no-clip", action="store_true", help="skip the dashboard's seed-0 GIF (~10 s)")
     p = sub.add_parser("human", help="metrics of the human demos (the baseline)")
     p.add_argument("data", nargs="?", default="data/plain")
     p.add_argument("--name", default="human")
@@ -472,31 +473,30 @@ if __name__ == "__main__":
 
     if args.command == "rollout":
         seeds = list(SPLITS[args.split])[: args.episodes]
-        checkpoint = Path(args.checkpoint)
-        name = args.name or f"{checkpoint.stem}-{datetime.datetime.now():%Y%m%d-%H%M}"
+        name = args.name or (args.checkpoint + ("-test" if args.split == "test" else "")
+                             + (f"-{args.episodes}ep" if args.episodes else ""))
         run_dir = EVALS_DIR / name
         if run_dir.exists():
             parser.error(f"{run_dir} already exists: pick another --name")
         device = torch.accelerator.current_accelerator() if torch.accelerator.is_available() else "cpu"
-        model = load_policy(args.model, checkpoint, device)
+        model, checkpoint, sidecar = load_checkpoint(args.checkpoint, device)
         env = SpeedControl(gym.make("CarRacingObstacles-v0", max_episode_steps=args.max_episode_steps))
         episodes = []
         for seed in seeds:
             episodes.append(drive(env, seed, lambda obs, t: act(model, obs, device)[0]))
             print(f"seed {seed}: {episodes[-1]['end_reason']}, {len(episodes[-1]['steer'])} steps")
-        sidecar = checkpoint.with_suffix(".json")  # written by the training script, if it does
         info = {
             "note": args.note,
             "policy": {
                 "kind": "model",
-                "model": args.model,
+                "model": sidecar["model"],
                 "parameters": sum(p.numel() for p in model.parameters()),
                 "summary": str(model),
                 "checkpoint": str(checkpoint),
                 "checkpoint_sha256": sha256(checkpoint),
                 "checkpoint_modified": datetime.datetime.fromtimestamp(checkpoint.stat().st_mtime).isoformat(timespec="seconds"),
             },
-            "training": json.loads(sidecar.read_text()) if sidecar.exists() else None,
+            "training": sidecar,
             "eval": {"split": args.split, "seeds": seeds, **env_config(env), "sampling_seed": None},
         }
         env.close()
@@ -526,5 +526,8 @@ if __name__ == "__main__":
         raise SystemExit
 
     run = save_run(run_dir, episodes, info)
+    if args.command == "rollout" and not args.no_clip:
+        from dashboard.record import GIF_NAME, record_gif  # the dashboard's 10 s clip of seed 0
+        record_gif(model, device, run_dir / GIF_NAME)
     print_table([run])
     print(f"saved {run_dir}")

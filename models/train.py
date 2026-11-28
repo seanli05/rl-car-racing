@@ -41,7 +41,7 @@ def test_loss(model, loader, device):
     return total / len(loader.dataset)
 
 
-def train(spec, name, data="data/plain", epochs=7, lr=1e-3, batch_size=128, test_frac=0.2,
+def train(spec, name, data="data/plain", epochs=10, lr=1e-3, batch_size=128, test_frac=0.2,
           all_data=False, seed=0, device=None, out_dir=CHECKPOINTS_DIR):
     checkpoint = Path(out_dir) / f"{name}.pth"
     if checkpoint.exists():
@@ -49,6 +49,7 @@ def train(spec, name, data="data/plain", epochs=7, lr=1e-3, batch_size=128, test
     if device is None:
         device = torch.accelerator.current_accelerator() if torch.accelerator.is_available() else "cpu"
 
+    print(f"Running on {device}")
     torch.manual_seed(seed)  # the initial weights and the batch order both come from this seed
     model = make_model(spec).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
@@ -80,8 +81,11 @@ def train(spec, name, data="data/plain", epochs=7, lr=1e-3, batch_size=128, test
         print(f"epoch {epoch}/{epochs}: train loss {train_loss:.6f}"
               + (f", test loss {test:.6f}" if test is not None else ""))
 
+    doc = (importlib.import_module(spec.split(":")[0]).__doc__ or "").strip().split("\n")[0].split(". ")
     sidecar = {
         "model": spec,
+        "model_doc": doc[0].rstrip(".") + "." if doc[0] else "",  # "MSE policy with 3 conv layers.": shown by the dashboard
+        "optimizer": type(optimizer).__name__,
         "data": str(data),
         "all_data": all_data,
         "test_frac": 0.0 if all_data else test_frac,
@@ -107,7 +111,7 @@ if __name__ == "__main__":
     parser.add_argument("model", help='model class as "module:Class", e.g. models.cnn:CNN')
     parser.add_argument("--name", required=True, help="saves models/checkpoints/<name>.pth")
     parser.add_argument("--data", default="data/plain")
-    parser.add_argument("--epochs", type=int, default=7)
+    parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--test-frac", type=float, default=0.2, help="fraction of episodes held out")

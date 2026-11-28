@@ -106,10 +106,11 @@ re-simulated from their seeds and saved steering, so the baseline is directly co
 
 ```bash
 python -m models.train models.cnn:CNN --name cnn-v2       # -> models/checkpoints/cnn-v2.pth + .json
-python -m model_testing.evaluate rollout models.cnn:CNN models/checkpoints/cnn-v2.pth --name cnn-v2 --note "what changed"
-python -m model_testing.evaluate rollout models.cnn:CNN models/checkpoints/cnn-v2.pth --name cnn-v2-quick --episodes 10
+python -m model_testing.evaluate rollout cnn-v2 --note "what changed"    # models/checkpoints/cnn-v2.pth -> evals/cnn-v2/
+python -m model_testing.evaluate rollout cnn-v2 --episodes 10             # quick check -> evals/cnn-v2-10ep/
 python -m model_testing.evaluate human data/plain        # the human baseline -> evals/human/
 python -m model_testing.evaluate report                  # table of dev runs + evals/report.png
+python -m dashboard.serve                                 # interactive dashboard of every run: http://localhost:8000
 ```
 
 Every model is evaluated on the same tracks: the `dev` split (seeds 0-49, the default) after every
@@ -134,7 +135,8 @@ intervals are wide; use `--episodes 50` for results worth logging.
   `episodes.py`, `teleop.py`, `replay.py`)
 - `models/` — policy classes, the training dataset and `train.py` (checkpoints go to the
   git-ignored `models/checkpoints/`); `model_testing/` — watch and evaluate them
-- `evals/` — evaluation runs (metrics + metadata)
+- `evals/` — evaluation runs (metrics + metadata + a seed-0 clip)
+- `dashboard/` — local web dashboard over `evals/` (`python -m dashboard.serve`)
 - `tests/` — pytest tests
 - `docs/` — figures used in this README, and `commands.md`: a cheat sheet of every command
 - `notes/log.md` — lab notebook

@@ -8,10 +8,10 @@ Run everything from the repo root. Either `source .venv/bin/activate` once per t
 ```bash
 .venv/bin/python -m il.teleop --record data/plain                  # 1. record demos
 .venv/bin/python -m models.train models.cnn:CNN --name cnn-v2      # 2. train -> models/checkpoints/cnn-v2.pth + .json
-.venv/bin/python -m model_testing.watch models.cnn:CNN models/checkpoints/cnn-v2.pth   # 3. look at it drive
-.venv/bin/python -m model_testing.evaluate rollout models.cnn:CNN models/checkpoints/cnn-v2.pth \
-    --name cnn-v2 --note "what changed"                            # 4. evaluate on the dev seeds (~8 min)
+.venv/bin/python -m model_testing.watch cnn-v2                     # 3. look at it drive
+.venv/bin/python -m model_testing.evaluate rollout cnn-v2 --note "what changed"   # 4. evaluate on the dev seeds (~8 min)
 .venv/bin/python -m model_testing.evaluate report                  # 5. compare with earlier runs
+.venv/bin/python -m dashboard.serve                                # 6. or browse every run: http://localhost:8000
 ```
 
 Then add a dated entry to `notes/log.md`.
@@ -38,8 +38,8 @@ changes, the checkpoint can't be evaluated again.
 .venv/bin/python -m il.replay data/plain/ep_0000.npz              # a recorded demo, re-simulated
 .venv/bin/python -m il.replay data/plain/ep_0000.npz --view obs --fps 10   # the saved frames, slowed down
 
-.venv/bin/python -m model_testing.watch models.firsttest:CNN firsttest.pth             # a model, live
-.venv/bin/python -m model_testing.watch models.firsttest:CNN firsttest.pth --seed 5 --fps 25 --view obs
+.venv/bin/python -m model_testing.watch firsttest                  # models/checkpoints/firsttest.pth, live
+.venv/bin/python -m model_testing.watch firsttest --seed 5 --fps 25 --view obs
 ```
 
 `watch` keys: **Space** pauses, **Enter** skips to the next track, **Esc** quits. `--seed` picks the
@@ -55,7 +55,7 @@ first evaluation track (0-999), so you can watch exactly the track where an eval
 ```
 
 - Writes `models/checkpoints/<name>.pth` (weights) and `<name>.json` (the sidecar: every setting,
-  per-epoch train/test loss). `evaluate` copies the sidecar into its run.
+  the optimizer, the model module's first docstring sentence, per-epoch train/test loss). `evaluate` copies the sidecar into its run.
   Checkpoints are git-ignored; `--name` must be new.
 - Model files (`models/cnn.py`, ...) only define classes. Each class needs a
   `loss(self, images, labels)` method returning the batch-mean loss as a scalar tensor.
@@ -66,14 +66,14 @@ first evaluation track (0-999), so you can watch exactly the track where an eval
 ## Evaluating (`model_testing/evaluate.py`)
 
 ```bash
-# a model on the dev split, seeds 0-49 (the default; ~8 min)
-.venv/bin/python -m model_testing.evaluate rollout models.firsttest:CNN firsttest.pth --name cnn-v2 --note "added dropout"
+# a checkpoint on the dev split, seeds 0-49 (the default; ~8 min) -> evals/cnn-v2/
+.venv/bin/python -m model_testing.evaluate rollout cnn-v2 --note "added dropout"
 
-# quick check: the first 10 dev seeds (~1.5 min; wide confidence intervals)
-.venv/bin/python -m model_testing.evaluate rollout models.firsttest:CNN firsttest.pth --episodes 10 --name cnn-v2-quick
+# quick check: the first 10 dev seeds (~1.5 min; wide confidence intervals) -> evals/cnn-v2-10ep/
+.venv/bin/python -m model_testing.evaluate rollout cnn-v2 --episodes 10
 
-# the test split, seeds 500-599: only for final claims, not after every change
-.venv/bin/python -m model_testing.evaluate rollout models.firsttest:CNN firsttest.pth --split test --name cnn-final-test
+# the test split, seeds 500-599: only for final claims, not after every change -> evals/cnn-v2-test/
+.venv/bin/python -m model_testing.evaluate rollout cnn-v2 --split test
 
 # human baseline (re-run after recording more demos; delete evals/human first, ~7 min)
 .venv/bin/python -m model_testing.evaluate human data/plain
@@ -86,9 +86,29 @@ first evaluation track (0-999), so you can watch exactly the track where an eval
 
 - Each run is `evals/<name>/`: `run.json` (metadata + summary metrics), `episodes.csv` and
   `obstacles.csv`. It's committed, so the history is kept in git.
-- `--name` must be new: delete or rename an old run folder to redo it.
+- `rollout <name>` loads `models/checkpoints/<name>.pth` (the class comes from its `.json`) and saves
+  to `evals/<name>/`. The run folder must be new: delete or rename it to redo a run, or pass
+  `--name` to save under another name.
+- `rollout` also records `evals/<name>/seed0.gif` (the first 10 s of seed 0, ~10 s extra) for the
+  dashboard; `--no-clip` skips it.
 - Episodes are one lap. End reasons: `lap_finished`, `lap_incomplete` (back at the start with
   < 95% of tiles), `off_playfield`, `stalled` (no progress for 10 s), `time_limit` (safety net).
+
+## Dashboard (`dashboard/`)
+
+```bash
+.venv/bin/python -m dashboard.serve                 # http://localhost:8000 (--port to change)
+.venv/bin/python -m dashboard.serve --no-backfill   # don't record missing clips on start
+.venv/bin/python -m dashboard.record firsttest      # record a run's seed-0 clip by hand
+```
+
+- Reads `evals/` on every page load, and re-checks every 15 s and when the tab regains focus:
+  a finished rollout shows up without restarting anything.
+- Per run: the seed-0 clip, the architecture as a layer diagram (parsed from `run.json`'s model
+  summary, so old runs keep working after the class changes), training settings + loss curve, and
+  every metric against the previous iteration and the human baseline.
+- On start it records clips for runs that have none, but only if `models/checkpoints/<name>.pth` is
+  still the checkpoint that run evaluated (same sha256).
 
 ## Tests
 
