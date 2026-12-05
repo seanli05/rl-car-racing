@@ -178,3 +178,19 @@
   overwrite.
 - models/cnn.py can't run yet: its third conv has no pooling, so the conv stack outputs 24x24x64
   = 36864 features but the first Linear expects 12*12*64 = 9216.
+
+## 2026-11-30: lap_finished at 95%, as intended
+
+- Bug: cnn-v1 and firsttest had lap_incomplete episodes with 96-99.6% of tiles (29 of 31 and 14 of
+  15). CarRacing checks its 95% rule (lap_complete_percent) only when tile 0 is visited for the
+  first time, and reset() already visits tiles 0 and 1 (the car starts on them). So the env, on
+  its own, only finishes a lap at 100% of tiles: every lap_finished so far, human included, was
+  exactly 1.0. Our one-lap cutoff then called everything else lap_incomplete.
+- Fix: when the progress frontier completes the lap, drive() applies the rule itself:
+  lap_finished if tiles_visited / n > lap_complete_percent, else lap_incomplete. New test: ~97% of
+  tiles -> lap_finished at 0.95, lap_incomplete at 1.0.
+- end_reason only labels the episode; the episode ends at the same step and every metric is the
+  same. So the two runs were relabeled from their saved tiles_frac instead of re-run:
+  cnn-v1 lap_finished 5 -> 34 (lap_incomplete 31 -> 2, stalled 13, time_limit 1);
+  firsttest lap_finished 23 -> 37 (lap_incomplete 15 -> 1, off_playfield 8, stalled 4).
+  human unchanged (51 lap_finished, all at 100%).

@@ -195,10 +195,10 @@
     }
   },
   "end_reasons": {
-    "lap_finished": 23,
-    "lap_incomplete": 15,
+    "stalled": 4,
+    "lap_finished": 37,
     "off_playfield": 8,
-    "stalled": 4
+    "lap_incomplete": 1
   },
   "steer_hist": {
     "edges": [

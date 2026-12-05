@@ -18,10 +18,13 @@ Seeds (all inside 0-999, which demos never use; see il/teleop.py's FIRST_TRAIN_S
                  these tracks and make its numbers optimistic. 600-999 stay unused as a reserve.
 
 One lap per episode. An episode ends at the first of:
-  lap_finished    the env's own finish: back at the start with > 95% of tiles visited
-  lap_incomplete  the in-order progress frontier completed a lap but the env didn't count it (< 95%
-                  of tiles). The env would let the car keep driving and collect the tiles it missed
-                  on a second lap; we stop, so every episode is one attempt at one lap.
+  lap_finished    back at the start with > 95% of tiles visited (the env's lap_complete_percent),
+                  or every tile visited (the env ends the episode itself then)
+  lap_incomplete  back at the start (the in-order progress frontier completed a lap) with <= 95%.
+                  We stop either way, so every episode is one attempt at one lap.
+                  Why not leave the 95% rule to the env: it checks it only when tile 0 is visited
+                  for the first time, and reset() already visits tile 0 (the car starts on it), so
+                  the env alone only ever finishes a lap at 100% of tiles.
   off_playfield   drove off the map (env)
   stalled         the frontier hasn't advanced for STALL_STEPS (stuck, spinning, driving backwards)
   time_limit      safety net (max_episode_steps)
@@ -104,7 +107,8 @@ def drive(env, seed, steer_fn, max_steps=None):
 
     The car's position and wheel contacts are read before each env.step: the same instant the
     steering is chosen, as in il/episodes.py. After each step the progress frontier is updated
-    from the new position, ending the episode as lap_incomplete or stalled (module docstring).
+    from the new position, ending the episode at the start line (lap_finished or
+    lap_incomplete) or as stalled (module docstring).
     """
     obs, _ = env.reset(seed=seed)
     u = env.unwrapped
@@ -125,8 +129,9 @@ def drive(env, seed, steer_fn, max_steps=None):
             f, before = advance(f, i[0] + frac[0], n), f
             if f > before:
                 last_progress = t
-            if f >= n:
-                reason = "lap_incomplete"  # a full lap in order, but the env didn't finish it
+            if f >= n:  # back at the start, in order: the env's 95% rule, which it never applies itself
+                lap = u.tile_visited_count / n > u.lap_complete_percent
+                reason = "lap_finished" if lap else "lap_incomplete"
             elif t - last_progress >= STALL_STEPS:
                 reason = "stalled"
     return {

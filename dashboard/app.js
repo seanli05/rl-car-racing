@@ -64,6 +64,14 @@ function verdict(def, v, ref, human) {
 }
 const dirLabel = (def) => def.better === "up" ? "↑ better" : def.better === "down" ? "↓ better" : "≈ human";
 
+// Not an eval metric (no CI): the demo frames each policy learned from, from its training sidecar.
+const TRAIN_DATA = {
+  key: "train_frames", label: "Training data", better: "up", dir: "↑ more", fmt: "int", tab: "training",
+  desc: "Demo frames (one per step) the policy was trained on; held-out episodes excluded.",
+  get: (r) => r.training?.train_frames != null ? { mean: r.training.train_frames, n: r.training.train_episodes } : null,
+  tipOf: (r, x) => `${x.mean.toLocaleString()} frames from ${x.n} episodes`,
+};
+
 // ---------- data helpers ----------
 const runs = () => state.data?.runs || [];
 const human = () => [...runs()].reverse().find((r) => r.kind === "human");
@@ -166,10 +174,12 @@ function binValues(values, edges) {
 }
 
 // One metric across iterations: mean + 95% CI per model run, human band.
+// def.get (optional) reads a value {mean, low?, high?, n} from something other than run.metrics.
 function progressChart(def, list, hum) {
   const w = 300, h = 150, m = { l: 44, r: 10, t: 10, b: 24 };
-  const ms = list.map((r) => r.metrics?.[def.key]).filter(Boolean);
-  const hm = hum?.metrics?.[def.key];
+  const get = def.get || ((r) => r.metrics?.[def.key]);
+  const ms = list.map(get).filter(Boolean);
+  const hm = def.get ? null : hum?.metrics?.[def.key];
   const vals = [...ms.flatMap((x) => [x.low, x.high, x.mean]), ...(hm ? [hm.low, hm.high, hm.mean] : [])].filter((v) => v != null);
   if (!vals.length) return `<div class="empty">No data</div>`;
   let [y0, y1] = pad(Math.min(...vals), Math.max(...vals), 0.1);
@@ -183,12 +193,13 @@ function progressChart(def, list, hum) {
     s += `<rect x="${m.l}" width="${w - m.r - m.l}" y="${Y(hm.high)}" height="${Math.max(1, Y(hm.low) - Y(hm.high))}" fill="${hc}" opacity="0.12"/>`;
     s += `<line x1="${m.l}" x2="${w - m.r}" y1="${Y(hm.mean)}" y2="${Y(hm.mean)}" stroke="${hc}" stroke-width="1.5" stroke-dasharray="5 4" data-tip="human: ${fmt(def, hm.mean)}"/>`;
   }
-  const pts = list.map((r, i) => [i, r.metrics?.[def.key]]).filter((p) => p[1]);
+  const pts = list.map((r, i) => [i, get(r)]).filter((p) => p[1]);
   if (pts.length > 1) s += `<polyline fill="none" stroke="${acc}" stroke-width="1.6" opacity="0.6" points="${pts.map(([i, x]) => `${X(i)},${Y(x.mean)}`).join(" ")}"/>`;
   for (const [i, x] of pts) {
     const r = list[i];
     if (x.low != null && x.high != null) s += `<line x1="${X(i)}" x2="${X(i)}" y1="${Y(x.low)}" y2="${Y(x.high)}" stroke="${acc}" stroke-width="2" opacity="0.45"/>`;
-    s += `<a href="#/run/${encodeURIComponent(r.name)}/evaluation"><circle cx="${X(i)}" cy="${Y(x.mean)}" r="4.5" fill="${acc}" stroke="${css("--panel")}" stroke-width="2" data-tip="${esc(`#${i + 1} ${r.name}\n${fmt(def, x.mean)}  (95% CI ${fmt(def, x.low)} – ${fmt(def, x.high)}, n=${x.n})`)}"/></a>`;
+    const tip = def.tipOf ? def.tipOf(r, x) : `${fmt(def, x.mean)}  (95% CI ${fmt(def, x.low)} – ${fmt(def, x.high)}, n=${x.n})`;
+    s += `<a href="#/run/${encodeURIComponent(r.name)}/${def.tab || "evaluation"}"><circle cx="${X(i)}" cy="${Y(x.mean)}" r="4.5" fill="${acc}" stroke="${css("--panel")}" stroke-width="2" data-tip="${esc(`#${i + 1} ${r.name}\n${tip}`)}"/></a>`;
   }
   list.forEach((r, i) => { s += `<text x="${X(i)}" y="${h - m.b + 15}" text-anchor="middle">#${i + 1}</text>`; });
   return s + `</svg>`;
@@ -283,18 +294,19 @@ function viewProgress() {
     </div></div>
     <p class="headline">Latest, <a href="#/run/${encodeURIComponent(last.name)}/overview"><b>#${list.length} ${esc(last.name)}</b></a>: ${headline}</p>
     <div class="grid g3">
-      ${defs.map((d) => `<div class="card">
-        <div class="cardhead"><h3>${esc(d.label)}</h3><span class="dir">${dirLabel(d)}</span></div>
+      ${[TRAIN_DATA, ...defs].map((d) => `<div class="card">
+        <div class="cardhead"><h3>${esc(d.label)}</h3><span class="dir">${d.dir || dirLabel(d)}</span></div>
         <p class="hint">${esc(d.desc)}</p>
         ${progressChart(d, list, hum)}
       </div>`).join("")}
     </div>
     <div class="section-title">All runs</div>
     <div class="card tablewrap" style="padding:6px 8px">
-      <table class="t"><thead><tr><th>Policy</th><th>Params</th><th>Test loss</th>${defs.map((d) => `<th title="${esc(d.desc)}">${esc(d.label)}</th>`).join("")}</tr></thead>
+      <table class="t"><thead><tr><th>Policy</th><th>Params</th><th title="${esc(TRAIN_DATA.desc)}">Train frames</th><th>Test loss</th>${defs.map((d) => `<th title="${esc(d.desc)}">${esc(d.label)}</th>`).join("")}</tr></thead>
       <tbody>${rows.map(({ r, label }) => `<tr class="link ${r.kind === "human" ? "human" : ""}" data-href="#/run/${encodeURIComponent(r.name)}/overview">
         <td>${esc(label)}</td>
         <td class="num">${r.kind === "human" ? "" : params(r.policy.parameters)}</td>
+        <td class="num" ${r.training ? `data-tip="${r.training.train_episodes} episodes"` : ""}>${r.training ? r.training.train_frames.toLocaleString() : ""}</td>
         <td class="num">${r.training ? sci(r.training.final_test_loss) : ""}</td>
         ${defs.map((d) => `<td class="num ${best[d.key] === r.name ? "best" : ""}">${fmt(d, mval(r, d.key))}</td>`).join("")}
       </tr>`).join("")}</tbody></table>
@@ -321,12 +333,12 @@ function viewRun(run, tab) {
     ${body}`;
 }
 
-function kpiTile(label, value, { delta, verdictV = 0, humanText, dir, tip } = {}) {
+function kpiTile(label, value, { delta, verdictV = 0, humanText, sub, dir, tip } = {}) {
   const cls = verdictV > 0 ? "good" : verdictV < 0 ? "bad" : "same";
   return `<div class="kpi" ${tip ? `data-tip="${esc(tip)}"` : ""}>
     <div class="l"><span>${esc(label)}</span>${dir ? `<span class="dir">${dir}</span>` : ""}</div>
     <div class="val num">${value}</div>
-    <div class="foot">${delta ? `<span class="delta ${cls}">${verdictV > 0 ? "▲" : verdictV < 0 ? "▼" : "■"} ${delta} vs prev</span>` : ""}${humanText ? `<span class="hum">${humanText}</span>` : ""}</div>
+    <div class="foot">${delta ? `<span class="delta ${cls}">${verdictV > 0 ? "▲" : verdictV < 0 ? "▼" : "■"} ${delta} vs prev</span>` : ""}${humanText ? `<span class="hum">${humanText}</span>` : ""}${sub ? `<span>${sub}</span>` : ""}</div>
   </div>`;
 }
 
@@ -349,7 +361,12 @@ function tabOverview(run) {
     const pp = prev?.policy.parameters, p = run.policy.parameters;
     kpis.push(kpiTile("Parameters", params(p), { delta: pp ? (p >= pp ? "+" : "−") + params(Math.abs(p - pp)) : null, tip: `${p?.toLocaleString()} trainable weights` }));
     const t = run.training;
-    kpis.push(kpiTile("Epochs", t ? t.epochs : "–", { tip: t ? `${t.train_frames?.toLocaleString()} training frames per epoch` : "no training record" }));
+    const tf = t?.train_frames, ptf = prev?.training?.train_frames;
+    kpis.push(kpiTile("Training data", tf != null ? `${short(tf)}<small>frames</small>` : "–", {
+      dir: "↑ more", delta: tf != null && ptf != null ? fmtDelta({ fmt: "int" }, tf - ptf) : null,
+      verdictV: tf != null && ptf != null ? Math.sign(tf - ptf) : 0,
+      sub: t ? `${t.train_episodes} episodes · ${t.epochs} epochs` : "",
+      tip: TRAIN_DATA.desc + (t ? `\n${tf.toLocaleString()} frames from ${t.train_episodes} episodes${t.all_data ? "" : `; ${t.test_episodes} held out`}` : "\nno training record") }));
     const tl = t?.final_test_loss, ptl = prev?.training?.final_test_loss;
     kpis.push(kpiTile("Final test loss", sci(tl), { dir: "↓ better", delta: tl != null && ptl != null ? (((tl - ptl) / ptl) * 100).toFixed(0) + "%" : null, verdictV: tl != null && ptl != null ? (tl < ptl ? 1 : tl > ptl ? -1 : 0) : 0, tip: "MSE on held-out demo episodes, last epoch" }));
   }
@@ -516,7 +533,7 @@ function tabTraining(run) {
     ["Optimizer", esc(t.optimizer)], ["Loss", esc(t.model_doc?.match(/\b(MSE|L1|Huber|cross[- ]entropy|NLL)\b/i)?.[0] || "model.loss()")],
     ["Learning rate", `<span class="num">${t.lr}</span>`], ["Batch size", t.batch_size], ["Epochs", t.epochs], ["Init seed", t.seed],
     ["Train data", `${t.train_episodes} episodes · ${t.train_frames?.toLocaleString()} frames`],
-    ["Held out", t.all_data ? "none (all data)" : `${t.test_episodes} episodes (${Math.round(t.test_frac * 100)}%)`],
+    ["Held out", t.all_data ? "none (all data)" : `${t.test_episodes} episodes` + (t.test_frac != null ? ` (${Math.round(t.test_frac * 100)}%)` : "")],
     ["Dataset", `<span class="mono">${esc(t.data)}</span>`], ["Trained", dateTime(t.trained_at)],
     ["Final train loss", `<span class="num">${sci(t.final_train_loss)}</span>`], ["Final test loss", `<span class="num">${sci(t.final_test_loss)}</span>`],
   ];

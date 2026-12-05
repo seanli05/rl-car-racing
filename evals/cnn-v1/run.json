@@ -197,10 +197,10 @@
     }
   },
   "end_reasons": {
+    "lap_finished": 34,
     "stalled": 13,
-    "lap_finished": 5,
-    "time_limit": 1,
-    "lap_incomplete": 31
+    "lap_incomplete": 2,
+    "time_limit": 1
   },
   "steer_hist": {
     "edges": [

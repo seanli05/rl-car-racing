@@ -2,7 +2,11 @@
 
   .venv/bin/python -m models.train models.cnn:CNN --name cnn-v2
   .venv/bin/python -m models.train models.cnn:CNN --name cnn-v2 --epochs 10 --lr 3e-4
+  .venv/bin/python -m models.train models.cnn:CNN --name cnn-v2-n30 --train-episodes 30
   .venv/bin/python -m models.train models.cnn:CNN --name cnn-v2-final --all-data
+
+The held-out set is always the first TEST_EPISODES (12) demos, ep_0000-ep_0011 (models/dataset.py);
+training uses the next --train-episodes (default: all the rest).
 
 The model class must define loss(images, labels), returning the batch-mean loss as a scalar
 tensor; this file only runs the loop. It saves models/checkpoints/<name>.pth (the weights after the
@@ -18,8 +22,9 @@ from pathlib import Path
 
 import torch
 from torch.utils.data import DataLoader
+from torch.optim.lr_scheduler import ExponentialLR
 
-from models.dataset import Episodes, episode_files, split_episodes
+from models.dataset import TEST_EPISODES, Episodes, split_episodes
 
 CHECKPOINTS_DIR = Path("models/checkpoints")
 
@@ -41,8 +46,8 @@ def test_loss(model, loader, device):
     return total / len(loader.dataset)
 
 
-def train(spec, name, data="data/plain", epochs=10, lr=1e-3, batch_size=128, test_frac=0.2,
-          all_data=False, seed=0, device=None, out_dir=CHECKPOINTS_DIR):
+def train(spec, name, data="data/plain", epochs=10, lr=1e-3, batch_size=128, train_episodes=None,
+          all_data=False, seed=0, device=None, out_dir=CHECKPOINTS_DIR, test_episodes=TEST_EPISODES):
     checkpoint = Path(out_dir) / f"{name}.pth"
     if checkpoint.exists():
         raise FileExistsError(f"{checkpoint} already exists: pick another --name")
@@ -53,11 +58,11 @@ def train(spec, name, data="data/plain", epochs=10, lr=1e-3, batch_size=128, tes
     torch.manual_seed(seed)  # the initial weights and the batch order both come from this seed
     model = make_model(spec).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+    scheduler = ExponentialLR(optimizer, gamma=0.8)
 
-    if all_data:  # for the final model: no held-out episodes
-        train_files, test_files = episode_files(data), []
-    else:  # split seed fixed at 0, so every run holds out the same episodes
-        train_files, test_files = split_episodes(data, test_frac=test_frac, seed=0)
+    # all_data (the final model): nothing held out, training takes the first train_episodes of all
+    train_files, test_files = split_episodes(data, n_test=0 if all_data else test_episodes,
+                                             n_train=train_episodes)
     train_loader = DataLoader(Episodes(train_files), batch_size=batch_size, shuffle=True)
     test_loader = DataLoader(Episodes(test_files), batch_size=256) if test_files else None
     print(f"train: {len(train_files)} episodes, {len(train_loader.dataset):,} frames | "
@@ -75,9 +80,11 @@ def train(spec, name, data="data/plain", epochs=10, lr=1e-3, batch_size=128, tes
             optimizer.step()
             running_loss += loss.item()
 
+        epoch_lr = optimizer.param_groups[0]["lr"]  # the rate this epoch trained with, before the step
+        scheduler.step()
         train_loss = running_loss / len(train_loader)
         test = test_loss(model, test_loader, device) if test_loader else None
-        history.append({"epoch": epoch, "train_loss": train_loss, "test_loss": test})
+        history.append({"epoch": epoch, "lr": epoch_lr, "train_loss": train_loss, "test_loss": test})
         print(f"epoch {epoch}/{epochs}: train loss {train_loss:.6f}"
               + (f", test loss {test:.6f}" if test is not None else ""))
 
@@ -88,12 +95,18 @@ def train(spec, name, data="data/plain", epochs=10, lr=1e-3, batch_size=128, tes
         "optimizer": type(optimizer).__name__,
         "data": str(data),
         "all_data": all_data,
-        "test_frac": 0.0 if all_data else test_frac,
         "train_episodes": len(train_files),
         "train_frames": len(train_loader.dataset),
         "test_episodes": len(test_files),
+        "train_files": [f.stem for f in train_files],
+        "test_files": [f.stem for f in test_files],
         "epochs": epochs,
         "lr": lr,
+        # its type and settings, e.g. {"name": "ExponentialLR", "gamma": 0.8}; older sidecars have no
+        # "scheduler" (a constant lr). Stepped once per epoch; history[i]["lr"] is the rate used.
+        "scheduler": {"name": type(scheduler).__name__,
+                      **{k: v for k, v in scheduler.state_dict().items()
+                         if not k.startswith("_") and k not in ("base_lrs", "last_epoch")}},
         "batch_size": batch_size,
         "seed": seed,
         "history": history,
@@ -114,9 +127,10 @@ if __name__ == "__main__":
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--batch-size", type=int, default=128)
-    parser.add_argument("--test-frac", type=float, default=0.2, help="fraction of episodes held out")
+    parser.add_argument("--train-episodes", type=int, default=None,
+                        help="train on this many episodes, the first after the held-out set (default: all)")
     parser.add_argument("--all-data", action="store_true", help="train on every episode (final model)")
     parser.add_argument("--seed", type=int, default=0, help="initial weights and batch order")
     args = parser.parse_args()
     train(args.model, args.name, args.data, args.epochs, args.lr, args.batch_size,
-          args.test_frac, args.all_data, args.seed)
+          args.train_episodes, args.all_data, args.seed)

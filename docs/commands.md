@@ -51,15 +51,20 @@ first evaluation track (0-999), so you can watch exactly the track where an eval
 .venv/bin/python -m models.train models.cnn:CNN --name cnn-v2                       # defaults: 7 epochs, lr 1e-3
 .venv/bin/python -m models.train models.cnn:CNN --name cnn-v2 --epochs 10 --lr 3e-4 --batch-size 64
 .venv/bin/python -m models.train models.cnn:CNN --name cnn-v2 --seed 1             # same config, other init
+.venv/bin/python -m models.train models.cnn:CNN --name cnn-v2-n30 --train-episodes 30  # fixed training-set size
 .venv/bin/python -m models.train models.cnn:CNN --name cnn-v2-final --all-data     # no held-out demos
 ```
+
+- The held-out set is always the first 12 demos, `ep_0000`-`ep_0011` (`TEST_EPISODES` in
+  `models/dataset.py`), so test losses compare across runs even as you record more demos. Training
+  takes the next `--train-episodes N` (default: all the rest). The sidecar lists both sets' files.
 
 - Writes `models/checkpoints/<name>.pth` (weights) and `<name>.json` (the sidecar: every setting,
   the optimizer, the model module's first docstring sentence, per-epoch train/test loss). `evaluate` copies the sidecar into its run.
   Checkpoints are git-ignored; `--name` must be new.
 - Model files (`models/cnn.py`, ...) only define classes. Each class needs a
   `loss(self, images, labels)` method returning the batch-mean loss as a scalar tensor.
-- Choose settings with the held-out loss (the default 20% of demo episodes), then train the model
+- Choose settings with the held-out loss, then train the model
   you log with `--all-data`. Before trusting a small difference between configs, train 2-3
   `--seed`s of each.
 
@@ -91,8 +96,9 @@ first evaluation track (0-999), so you can watch exactly the track where an eval
   `--name` to save under another name.
 - `rollout` also records `evals/<name>/seed0.gif` (the first 10 s of seed 0, ~10 s extra) for the
   dashboard; `--no-clip` skips it.
-- Episodes are one lap. End reasons: `lap_finished`, `lap_incomplete` (back at the start with
-  < 95% of tiles), `off_playfield`, `stalled` (no progress for 10 s), `time_limit` (safety net).
+- Episodes are one lap. End reasons: `lap_finished` (back at the start with > 95% of tiles),
+  `lap_incomplete` (back at the start with <= 95%), `off_playfield`, `stalled` (no progress for
+  10 s), `time_limit` (safety net).
 
 ## Dashboard (`dashboard/`)
 
@@ -105,8 +111,9 @@ first evaluation track (0-999), so you can watch exactly the track where an eval
 - Reads `evals/` on every page load, and re-checks every 15 s and when the tab regains focus:
   a finished rollout shows up without restarting anything.
 - Per run: the seed-0 clip, the architecture as a layer diagram (parsed from `run.json`'s model
-  summary, so old runs keep working after the class changes), training settings + loss curve, and
-  every metric against the previous iteration and the human baseline.
+  summary, so old runs keep working after the class changes), training settings + loss curve, the
+  training data size (frames/episodes, tracked across iterations on Progress), and every metric
+  against the previous iteration and the human baseline.
 - On start it records clips for runs that have none, but only if `models/checkpoints/<name>.pth` is
   still the checkpoint that run evaluated (same sha256).
 

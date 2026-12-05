@@ -4,6 +4,7 @@ Uses a tiny model defined here (it has its own loss) and a few short recorded ep
 """
 
 import json
+from pathlib import Path
 
 import gymnasium as gym
 import numpy as np
@@ -15,7 +16,7 @@ from torch import nn
 from il.episodes import car_state, end_reason, make_step, save_episode
 from il.speed_control import SpeedControl
 from model_testing.watch import load_policy
-from models.dataset import preprocess
+from models.dataset import preprocess, split_episodes
 from models.train import train
 
 SPEC = "tests.test_train:TinyPolicy"
@@ -53,6 +54,7 @@ def data(tmp_path_factory):
 
 
 def run(data, out_dir, name="tiny", **kwargs):
+    kwargs.setdefault("test_episodes", 1)  # the fixture has 5 episodes, not the real 12+
     return train(SPEC, name, data=data, epochs=3, lr=1e-2, batch_size=16, device="cpu",
                  out_dir=out_dir, **kwargs)
 
@@ -62,7 +64,8 @@ def test_writes_checkpoint_and_sidecar(data, tmp_path):
     assert (tmp_path / "tiny.pth").exists()
     assert json.loads((tmp_path / "tiny.json").read_text()) == sidecar
     assert sidecar["model"] == SPEC, "the class that was trained, as given"
-    assert (sidecar["train_episodes"], sidecar["test_episodes"]) == (4, 1), "20% of 5 held out"
+    assert (sidecar["train_episodes"], sidecar["test_episodes"]) == (4, 1)
+    assert sidecar["test_files"] == ["ep_0000"], "the first episode is the held-out one"
     assert sidecar["train_frames"] == 160
     assert [h["epoch"] for h in sidecar["history"]] == [1, 2, 3]
     assert all(h["test_loss"] is not None for h in sidecar["history"])
@@ -87,11 +90,40 @@ def test_same_seed_same_weights(data, tmp_path):
 
 def test_all_data_holds_nothing_out(data, tmp_path):
     sidecar = run(data, tmp_path, all_data=True)
-    assert (sidecar["train_episodes"], sidecar["test_episodes"], sidecar["test_frac"]) == (5, 0, 0.0)
+    assert (sidecar["train_episodes"], sidecar["test_episodes"]) == (5, 0)
     assert all(h["test_loss"] is None for h in sidecar["history"])
+
+
+def test_train_episodes_takes_the_first_n_after_the_held_out_set(data, tmp_path):
+    sidecar = run(data, tmp_path, train_episodes=2)
+    assert sidecar["test_files"] == ["ep_0000"]
+    assert sidecar["train_files"] == ["ep_0001", "ep_0002"]
+    assert sidecar["train_frames"] == 80
+
+
+def test_held_out_set_is_fixed_as_demos_are_added(data, tmp_path):
+    first4 = split_episodes(data, n_test=2)[1]
+    fewer = tmp_path / "fewer"
+    fewer.mkdir()
+    for f in sorted(Path(data).glob("*.npz"))[:3]:
+        (fewer / f.name).symlink_to(f)
+    assert split_episodes(fewer, n_test=2)[1] == [fewer / f.name for f in first4]
+
+
+def test_too_many_train_episodes_is_an_error(data, tmp_path):
+    with pytest.raises(ValueError):
+        run(data, tmp_path, train_episodes=5)  # only 4 left after the held-out one
 
 
 def test_refuses_to_overwrite(data, tmp_path):
     run(data, tmp_path)
     with pytest.raises(FileExistsError):
         run(data, tmp_path)
+
+
+def test_sidecar_records_the_lr_schedule(data, tmp_path):
+    sidecar = run(data, tmp_path)
+    assert sidecar["scheduler"]["name"] in ("ExponentialLR", "CosineAnnealingLR", "StepLR")
+    lrs = [h["lr"] for h in sidecar["history"]]
+    assert lrs[0] == sidecar["lr"], "epoch 1 trains at the starting rate"
+    assert all(a > b for a, b in zip(lrs, lrs[1:])), "decays every epoch"

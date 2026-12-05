@@ -216,11 +216,13 @@ def test_splits_are_disjoint_evaluation_seeds():
     assert max(dev | test) < FIRST_TRAIN_SEED, "demos are recorded on seeds >= FIRST_TRAIN_SEED"
 
 
-def test_one_lap_even_if_the_env_would_keep_going():
-    # The env finishes a lap only with > lap_complete_percent of tiles, or with every tile. Make
-    # neither possible, as for a car that skipped tiles: require 100% and mark 10 tiles as already
-    # visited, so they never count. A centerline follower must still stop after exactly one lap.
-    env = SpeedControl(gym.make("CarRacingObstacles-v0", lap_complete_percent=1.0, max_episode_steps=3000))
+@pytest.mark.parametrize("percent, reason", [(0.95, "lap_finished"), (1.0, "lap_incomplete")])
+def test_one_lap_even_if_the_env_would_keep_going(percent, reason):
+    # A car that skips tiles: mark 10 as already visited, so they never count (~97% of the lap).
+    # The env alone finishes only at 100% (it never applies its 95% rule, see the docstring), so
+    # drive() stops at the start line and applies the rule: finished at the default 0.95,
+    # incomplete if 100% is required. Either way, exactly one lap.
+    env = SpeedControl(gym.make("CarRacingObstacles-v0", lap_complete_percent=percent, max_episode_steps=3000))
 
     def steer(obs, t):
         if t == 0:
@@ -229,7 +231,7 @@ def test_one_lap_even_if_the_env_would_keep_going():
         return pursuit(env)[0]
 
     ep = drive(env, SEED, steer)
-    assert ep["end_reason"] == "lap_incomplete"
+    assert ep["end_reason"] == reason
     n = len(ep["track"])
     assert ep["tiles_visited"] == n - 10
     i, u, _ = centerline(ep["track"], ep["position"])
