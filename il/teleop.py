@@ -28,6 +28,7 @@ from il.speed_control import TARGET_SPEED, SpeedControl
 FIRST_TRAIN_SEED = 1000  # seeds 0-999 are reserved for evaluation
 VIEW_W, VIEW_H = 900, 600  # game area: 1.5x the env's 600x400 render (the obs view is letterboxed)
 BAR_H = 40  # strip below the game area for the steering bar (display only, never in obs)
+FPS = 35  # default game speed for recording; dagger.py uses the same, so all data shares one reaction time
 
 
 class TrackpadSteering:
@@ -60,8 +61,12 @@ class TrackpadSteering:
         self.value = 0.0
 
 
-def draw(screen, frame, steer):
-    """Draw a frame (env render or 96x96 obs) scaled to the game area, and the steering bar below."""
+def draw(screen, frame, steer, color=(0, 200, 0), marker=None):
+    """Draw a frame (env render or 96x96 obs) scaled to the game area, and the steering bar below.
+
+    color fills the bar; marker (a steering value, optional) is drawn as a thin tick on it, e.g. the
+    policy's would-be steering while a human drives (model_testing/dagger.py).
+    """
     h, w = frame.shape[:2]
     scale = min(VIEW_W / w, VIEW_H / h)
     size = (int(w * scale), int(h * scale))
@@ -73,15 +78,33 @@ def draw(screen, frame, steer):
     cx, y, half, bar_h = VIEW_W // 2, VIEW_H + 10, VIEW_W // 2 - 20, BAR_H - 20
     fill = int(steer * half)
     pygame.draw.rect(screen, (60, 60, 60), (cx - half, y, 2 * half, bar_h))
-    pygame.draw.rect(screen, (0, 200, 0), (min(cx, cx + fill), y, abs(fill), bar_h))
+    pygame.draw.rect(screen, color, (min(cx, cx + fill), y, abs(fill), bar_h))
     pygame.draw.line(screen, (255, 255, 255), (cx, y - 4), (cx, y + bar_h + 4), 2)
+    if marker is not None:
+        mx = cx + int(np.clip(marker, -1.0, 1.0) * half)
+        pygame.draw.line(screen, (80, 160, 255), (mx, y - 6), (mx, y + bar_h + 6), 3)
     pygame.display.flip()
+
+
+def grab_mouse():
+    """Capture the trackpad for TrackpadSteering.read(). Call after pygame.display.set_mode.
+
+    Relative mode hides the cursor and reports raw motion with no position, so it never stops at
+    an edge. (set_grab + set_visible(False) doesn't reliably enable it on macOS: the hidden cursor
+    still hit the window edge and get_rel returned 0 there.)
+    """
+    try:
+        pygame.mouse.set_relative_mode(True)
+    except pygame.error:  # e.g. SDL's headless dummy driver
+        print("warning: no relative mouse mode; steering will stop at the window edges")
+        pygame.event.set_grab(True)
+        pygame.mouse.set_visible(False)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--record", metavar="DATASET_DIR", help="save episodes here (omit to test-drive)")
-    parser.add_argument("--fps", type=int, default=35, help="game speed; physics is 50 steps per sim second")
+    parser.add_argument("--fps", type=int, default=FPS, help="game speed; physics is 50 steps per sim second")
     parser.add_argument("--sensitivity", type=float, default=0.005, help="wheel units per pixel")
     parser.add_argument("--centering", type=float, default=0.07, help="per-frame decay toward 0 (0 = off)")
     parser.add_argument("--target-speed", type=float, default=TARGET_SPEED)
@@ -98,15 +121,7 @@ if __name__ == "__main__":
     pygame.init()
     screen = pygame.display.set_mode((VIEW_W, VIEW_H + BAR_H))
     pygame.display.set_caption("teleop: trackpad steers, Enter restarts, Esc quits")
-    # Relative mode hides the cursor and reports raw motion with no position, so it never stops at
-    # an edge. (set_grab + set_visible(False) doesn't reliably enable it on macOS: the hidden cursor
-    # still hit the window edge and get_rel returned 0 there.)
-    try:
-        pygame.mouse.set_relative_mode(True)
-    except pygame.error:  # e.g. SDL's headless dummy driver
-        print("warning: no relative mouse mode; steering will stop at the window edges")
-        pygame.event.set_grab(True)
-        pygame.mouse.set_visible(False)
+    grab_mouse()
     clock = pygame.time.Clock()
     wheel = TrackpadSteering(args.sensitivity, args.centering)
     rng = np.random.default_rng()  # unseeded on purpose: a fresh track every episode

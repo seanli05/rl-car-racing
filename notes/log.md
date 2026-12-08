@@ -194,3 +194,37 @@
   cnn-v1 lap_finished 5 -> 34 (lap_incomplete 31 -> 2, stalled 13, time_limit 1);
   firsttest lap_finished 23 -> 37 (lap_incomplete 15 -> 1, off_playfield 8, stalled 4).
   human unchanged (51 lap_finished, all at 100%).
+
+## 2026-12-07: HG-DAgger tooling
+
+- Why: cnn-v1-15ep failed 8/50 dev episodes (6 stalled, 2 off_playfield), all drift: e.g. seed 38
+  left the track, wandered on the grass > 10 s and only found the track again by luck. Plain demos
+  never leave the road, so there are no labels for getting back. Plan: docs/dagger-plan.md.
+- model_testing/dagger.py: `drive NAME [--record data/dagger/rN]` = watch.py + Tab to take over
+  with the trackpad wheel (it starts at the car's current steering, no jump to 0). Fresh training
+  seeds, never eval seeds. Episodes save automatically when they end; Esc discards the one in
+  progress. `stats DIR...`: takeovers per 1,000 policy steps, human frames, |policy - you|.
+- Episode format: + expert (T,) bool and policy_action (T, 1), on every frame. models/dataset.py
+  trains only on expert frames (plain demos: all frames); --skip-after-takeover N drops each
+  takeover's first N frames (reaction time).
+- models/train.py --extra-data DIR (repeatable): training only; held-out set and --train-episodes
+  still apply to --data alone. Sidecar: extra_data/episodes/frames/files, skip_after_takeover.
+- evaluate.drive()'s lap/stall bookkeeping moved into Progress (shared with dagger.py), no change
+  in behavior (test_evaluate unchanged and passing).
+- Next: round 1 with cnn-v1-15ep (~15 episodes), train cnn-v1-15ep-d1 (--train-episodes 15
+  --extra-data data/dagger/r1), evaluate on dev, compare with cnn-v1-25ep; 2-3 seeds. Also find
+  out why cnn-v1-63ep is so much worse than 25ep (22 stalled) before using "more plain data" as
+  the control.
+
+## 2026-12-07: DAgger round 1, and failure mining
+
+- Round 1 (cnn-v1-15ep, data/dagger/r1): 36 episodes, 33 without a takeover, only 4 takeovers =
+  328 frames (1.5% of training). cnn-v1-15ep-d1 vs cnn-v1-15ep on dev: both 8/50 not finished, on
+  almost entirely different seeds (only 19 in both); tiles_frac 0.95 -> 0.92, CIs overlap. Read:
+  training-run noise, not a DAgger effect; 1.5% of the data can't move the model. Need seed
+  variance (2-3 --seed per model) and far more recovery frames.
+- Added `dagger mine NAME --seeds N`: runs the checkpoint headlessly (evaluate.drive, same env and
+  rules as dagger drive) on N random training seeds and prints every seed not ending lap_finished
+  with its end reason. ~10 s per seed. Then drive each with `dagger drive NAME --seed S --record`.
+  Smoke runs on cnn-v1-15ep: seeds 1663956440 and 825821019 stalled (2 of 10 mined).
+

@@ -45,6 +45,41 @@ changes, the checkpoint can't be evaluated again.
 `watch` keys: **Space** pauses, **Enter** skips to the next track, **Esc** quits. `--seed` picks the
 first evaluation track (0-999), so you can watch exactly the track where an eval run went wrong.
 
+## HG-DAgger (`model_testing/dagger.py`)
+
+```bash
+.venv/bin/python -m model_testing.dagger drive cnn-v1-15ep                         # practice, nothing saved
+.venv/bin/python -m model_testing.dagger drive cnn-v1-15ep --record data/dagger/r1 # round 1
+.venv/bin/python -m model_testing.dagger drive cnn-v1-15ep --seed 1234           # that track first, then 1235, ...
+.venv/bin/python -m model_testing.dagger stats data/dagger/r1 data/dagger/r2       # takeovers per round
+.venv/bin/python -m model_testing.dagger mine cnn-v1-15ep --seeds 100              # find failing training seeds (~17 min)
+
+# retrain on the plain demos + every round so far (only your frames from the DAgger episodes)
+.venv/bin/python -m models.train models.cnn:CNN --name cnn-v1-15ep-d1 --train-episodes 15 --extra-data data/dagger/r1
+.venv/bin/python -m models.train models.cnn:CNN --name cnn-v1-15ep-d1-skip6 --train-episodes 15 \
+    --extra-data data/dagger/r1 --skip-after-takeover 9     # drop each takeover's first 9 frames (~0.25 s)
+```
+
+- The policy drives on fresh training seeds (>= 1000). **Tab** takes over / hands back (the bar turns
+  orange; the blue tick is the policy's steering), **Space** pauses, **Enter** ends the episode
+  early, **Esc** quits.
+- With `--record`, every episode with at least one takeover is saved automatically when it ends,
+  Enter included. Esc discards only the episode in progress. An episode the policy drove alone has
+  nothing to train on: it's not saved, just logged to `<DIR>/no_takeover.jsonl` so `stats` still
+  counts it in the takeover rate.
+- Episodes end like evaluate's: one lap, or `stalled` after 10 s without progress (`--stall-steps 0`
+  turns that off, e.g. to practise grass recoveries). `--fps` defaults to 35, the same as teleop.
+- One folder per round, `data/dagger/r<N>`, recorded with the newest checkpoint. Not in `data/plain`:
+  `--extra-data` only adds to training, so the held-out demos stay the same.
+- `mine` runs the checkpoint headlessly on `--seeds` random training seeds (~10 s each) and prints
+  every seed that doesn't end `lap_finished`, with its end reason; Ctrl-C stops and prints what's
+  done. Drive each with `drive NAME --seed S --record ...` (then Esc on the next seed). Mine with
+  the checkpoint you'll drive. Mined rounds have far higher takeover rates than random ones, so
+  compare `stats` only between rounds of the same kind.
+- Take over early (first sign of drift toward the road edge), hand back once stable (~1-2 s).
+  Only for drift, not to avoid obstacles. The plan and reasoning:
+  `docs/dagger-plan.md`.
+
 ## Training (`models/train.py`)
 
 ```bash
@@ -62,6 +97,8 @@ first evaluation track (0-999), so you can watch exactly the track where an eval
 - Writes `models/checkpoints/<name>.pth` (weights) and `<name>.json` (the sidecar: every setting,
   the optimizer, the model module's first docstring sentence, per-epoch train/test loss). `evaluate` copies the sidecar into its run.
   Checkpoints are git-ignored; `--name` must be new.
+- `--extra-data DIR` (repeatable) adds HG-DAgger folders to training, human-steered frames only;
+  see the HG-DAgger section.
 - Model files (`models/cnn.py`, ...) only define classes. Each class needs a
   `loss(self, images, labels)` method returning the batch-mean loss as a scalar tensor.
 - Choose settings with the held-out loss, then train the model

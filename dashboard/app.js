@@ -64,12 +64,16 @@ function verdict(def, v, ref, human) {
 }
 const dirLabel = (def) => def.better === "up" ? "↑ better" : def.better === "down" ? "↓ better" : "≈ human";
 
+// HG-DAgger data in a training sidecar (models/train.py --extra-data), as a suffix; "" for none.
+const dagger = (t) => t?.extra_episodes
+  ? ` (incl. ${t.extra_frames.toLocaleString()} human-steered frames from ${t.extra_episodes} DAgger episodes)` : "";
+
 // Not an eval metric (no CI): the demo frames each policy learned from, from its training sidecar.
 const TRAIN_DATA = {
   key: "train_frames", label: "Training data", better: "up", dir: "↑ more", fmt: "int", tab: "training",
   desc: "Demo frames (one per step) the policy was trained on; held-out episodes excluded.",
   get: (r) => r.training?.train_frames != null ? { mean: r.training.train_frames, n: r.training.train_episodes } : null,
-  tipOf: (r, x) => `${x.mean.toLocaleString()} frames from ${x.n} episodes`,
+  tipOf: (r, x) => `${x.mean.toLocaleString()} frames from ${x.n} episodes` + dagger(r.training),
 };
 
 // ---------- data helpers ----------
@@ -365,8 +369,8 @@ function tabOverview(run) {
     kpis.push(kpiTile("Training data", tf != null ? `${short(tf)}<small>frames</small>` : "–", {
       dir: "↑ more", delta: tf != null && ptf != null ? fmtDelta({ fmt: "int" }, tf - ptf) : null,
       verdictV: tf != null && ptf != null ? Math.sign(tf - ptf) : 0,
-      sub: t ? `${t.train_episodes} episodes · ${t.epochs} epochs` : "",
-      tip: TRAIN_DATA.desc + (t ? `\n${tf.toLocaleString()} frames from ${t.train_episodes} episodes${t.all_data ? "" : `; ${t.test_episodes} held out`}` : "\nno training record") }));
+      sub: t ? `${t.train_episodes}${t.extra_episodes ? ` + ${t.extra_episodes} DAgger` : ""} episodes · ${t.epochs} epochs` : "",
+      tip: TRAIN_DATA.desc + (t ? `\n${tf.toLocaleString()} frames from ${t.train_episodes} episodes${t.all_data ? "" : `; ${t.test_episodes} held out`}${dagger(t)}` : "\nno training record") }));
     const tl = t?.final_test_loss, ptl = prev?.training?.final_test_loss;
     kpis.push(kpiTile("Final test loss", sci(tl), { dir: "↓ better", delta: tl != null && ptl != null ? (((tl - ptl) / ptl) * 100).toFixed(0) + "%" : null, verdictV: tl != null && ptl != null ? (tl < ptl ? 1 : tl > ptl ? -1 : 0) : 0, tip: "MSE on held-out demo episodes, last epoch" }));
   }
@@ -532,7 +536,7 @@ function tabTraining(run) {
   const kv = [
     ["Optimizer", esc(t.optimizer)], ["Loss", esc(t.model_doc?.match(/\b(MSE|L1|Huber|cross[- ]entropy|NLL)\b/i)?.[0] || "model.loss()")],
     ["Learning rate", `<span class="num">${t.lr}</span>`], ["Batch size", t.batch_size], ["Epochs", t.epochs], ["Init seed", t.seed],
-    ["Train data", `${t.train_episodes} episodes · ${t.train_frames?.toLocaleString()} frames`],
+    ["Train data", `${t.train_episodes} episodes · ${t.train_frames?.toLocaleString()} frames` + dagger(t)],
     ["Held out", t.all_data ? "none (all data)" : `${t.test_episodes} episodes` + (t.test_frac != null ? ` (${Math.round(t.test_frac * 100)}%)` : "")],
     ["Dataset", `<span class="mono">${esc(t.data)}</span>`], ["Trained", dateTime(t.trained_at)],
     ["Final train loss", `<span class="num">${sci(t.final_train_loss)}</span>`], ["Final test loss", `<span class="num">${sci(t.final_test_loss)}</span>`],

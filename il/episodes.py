@@ -31,6 +31,12 @@ Per-step arrays (T = number of actions):
   angle             (T,)
   linear_velocity   (T, 2)
   angular_velocity  (T,)
+HG-DAgger episodes (model_testing/dagger.py) add two more:
+  expert            (T,) bool        True where the human chose action[t]; False where the policy did
+  policy_action     (T, 1) float32   what the policy output from obs[t], on every frame (= action[t]
+                                     where expert is False)
+Episodes without "expert" (teleop demos) are all human: readers treat every frame as expert
+(models/dataset.py: training_frames).
 Metadata: a JSON string under "meta" (see save_episode), so loading never needs pickle.
 """
 
@@ -99,6 +105,10 @@ def save_episode(dataset_dir, steps, env, seed, end_reason, terminated, truncate
     arrays["obs"] = arrays["obs"].astype(np.uint8)
     arrays["action"] = arrays["action"].astype(np.float32)
     arrays["applied_action"] = arrays["applied_action"].astype(np.float32)
+    if "expert" in arrays:
+        arrays["expert"] = arrays["expert"].astype(bool)
+    if "policy_action" in arrays:
+        arrays["policy_action"] = arrays["policy_action"].astype(np.float32)
     meta = {
         "seed": int(seed),
         **env_config(env),

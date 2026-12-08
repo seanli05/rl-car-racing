@@ -135,7 +135,8 @@ intervals are wide; use `--episodes 50` for results worth logging.
 - `il/` — project code (`obstacles.py`, `speed_control.py`, `tune_speed_control.py`,
   `episodes.py`, `teleop.py`, `replay.py`)
 - `models/` — policy classes, the training dataset and `train.py` (checkpoints go to the
-  git-ignored `models/checkpoints/`); `model_testing/` — watch and evaluate them
+  git-ignored `models/checkpoints/`); `model_testing/` — watch and evaluate them, and
+  collect HG-DAgger corrections (`dagger.py`)
 - `evals/` — evaluation runs (metrics + metadata + a seed-0 clip)
 - `dashboard/` — local web dashboard over `evals/` (`python -m dashboard.serve`)
 - `tests/` — pytest tests

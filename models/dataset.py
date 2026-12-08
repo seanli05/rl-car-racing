@@ -56,19 +56,45 @@ def split_episodes(folder="data/plain", n_test=TEST_EPISODES, n_train=None):
     return rest[:n_train], test
 
 
-class Episodes(Dataset):
-    """Frames and steering labels from a list of episode files (default: all of data/plain)."""
+def training_frames(arrays, skip_after_takeover=0):
+    """Bool mask (T,) of an episode's frames to train on.
 
-    def __init__(self, files=None):
+    Plain demos have no "expert" array: every frame is the human's, so all are kept. HG-DAgger
+    episodes (model_testing/dagger.py) keep only the frames the human steered: the policy's own
+    actions aren't labels. skip_after_takeover drops the first N expert frames of each takeover,
+    while the human is still reacting (labels there are mostly the policy's steering).
+    """
+    T = len(arrays["action"])
+    if "expert" not in arrays:
+        return np.ones(T, dtype=bool)
+    expert = arrays["expert"].astype(bool)
+    keep = expert.copy()
+    if skip_after_takeover > 0:
+        starts = np.flatnonzero(expert & ~np.r_[False, expert[:-1]])  # rising edges of the mask
+        for s in starts:
+            keep[s:s + skip_after_takeover] = False
+    return keep
+
+
+class Episodes(Dataset):
+    """Frames and steering labels from a list of episode files (default: all of data/plain).
+
+    From HG-DAgger episodes only the human-steered frames are loaded (training_frames).
+    self.counts[i] is the number of frames loaded from self.files[i].
+    """
+
+    def __init__(self, files=None, skip_after_takeover=0):
         self.files = list(files) if files is not None else episode_files()
         if not self.files:
             raise ValueError("Episodes got no episode files")
 
-        f, l = [], []
+        f, l, self.counts = [], [], []
         for path in self.files:
             arrays, meta = load_episode(path)
-            f.append(arrays["obs"])
-            l.append(arrays["action"])
+            keep = training_frames(arrays, skip_after_takeover)
+            f.append(arrays["obs"][keep])
+            l.append(arrays["action"][keep])
+            self.counts.append(int(keep.sum()))
 
         self.features = np.concatenate(f)  # (N, 96, 96, 3) uint8
         self.labels = np.concatenate(l)    # (N, 1) float32

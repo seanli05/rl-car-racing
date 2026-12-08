@@ -102,6 +102,36 @@ T95 = {1: 12.71, 2: 4.30, 3: 3.18, 4: 2.78, 5: 2.57, 6: 2.45, 7: 2.36, 8: 2.31, 
 
 # ---- collecting an episode ----
 
+class Progress:
+    """The one-lap and stall rules of the module docstring, for any loop that steps the env.
+
+    Make one right after env.reset(); call update() after every env.step() the env itself didn't
+    end. It moves the in-order progress frontier from the car's new position and returns
+    "lap_finished" / "lap_incomplete" (back at the start line) or "stalled" (no progress for
+    stall_steps; 0 = never), else None. Used by drive() and model_testing/dagger.py.
+    """
+
+    def __init__(self, env, stall_steps=STALL_STEPS):
+        self.u = env.unwrapped
+        self.track = np.array([(beta, x, y) for _, beta, x, y in self.u.track])
+        self.n = len(self.track)
+        self.stall_steps = stall_steps
+        self.f, self.t, self.last_progress = 0.0, 0, 0
+
+    def update(self):
+        self.t += 1
+        i, frac, _ = centerline(self.track, np.array([self.u.car.hull.position]))
+        before, self.f = self.f, advance(self.f, i[0] + frac[0], self.n)
+        if self.f > before:
+            self.last_progress = self.t
+        if self.f >= self.n:  # back at the start, in order: the env's 95% rule, which it never applies itself
+            lap = self.u.tile_visited_count / self.n > self.u.lap_complete_percent
+            return "lap_finished" if lap else "lap_incomplete"
+        if self.stall_steps and self.t - self.last_progress >= self.stall_steps:
+            return "stalled"
+        return None
+
+
 def drive(env, seed, steer_fn, max_steps=None):
     """Drive one lap, steer_fn(obs, t) choosing the steering; return what the metrics need.
 
@@ -112,10 +142,9 @@ def drive(env, seed, steer_fn, max_steps=None):
     """
     obs, _ = env.reset(seed=seed)
     u = env.unwrapped
-    track = np.array([(beta, x, y) for _, beta, x, y in u.track])
-    n = len(track)
+    progress = Progress(env)
     position, steer, wheels = [], [], []
-    reason, t, f, last_progress = None, 0, 0.0, 0
+    reason, t = None, 0
     while reason is None and (max_steps is None or t < max_steps):
         a = float(steer_fn(obs, t))
         position.append(tuple(u.car.hull.position))
@@ -123,24 +152,14 @@ def drive(env, seed, steer_fn, max_steps=None):
         steer.append(a)
         obs, _, terminated, truncated, info = env.step(np.array([a], dtype=np.float32))
         t += 1
-        reason = end_reason(terminated, truncated, info)
-        if reason is None:
-            i, frac, _ = centerline(track, np.array([u.car.hull.position]))
-            f, before = advance(f, i[0] + frac[0], n), f
-            if f > before:
-                last_progress = t
-            if f >= n:  # back at the start, in order: the env's 95% rule, which it never applies itself
-                lap = u.tile_visited_count / n > u.lap_complete_percent
-                reason = "lap_finished" if lap else "lap_incomplete"
-            elif t - last_progress >= STALL_STEPS:
-                reason = "stalled"
+        reason = end_reason(terminated, truncated, info) or progress.update()
     return {
         "seed": seed,
         "end_reason": reason,  # None if max_steps cut it short (a demo that ended with Enter)
         "position": np.array(position),
         "steer": np.array(steer),
         "wheels_on_road": np.array(wheels),
-        "track": track,
+        "track": progress.track,
         "straight": np.array([u._curvature(i) <= MAX_CURVATURE for i in range(len(u.track))]),
         "tiles_visited": u.tile_visited_count,
         "obstacles": [dict(o) for o in u.obstacles],
