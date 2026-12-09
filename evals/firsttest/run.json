@@ -1,18 +1,84 @@
 {
   "name": "firsttest",
-  "created": "2026-11-22T22:31:32",
-  "note": "first MSE CNN (weights retrained 2026-11-18, no training sidecar)",
+  "created": "2026-11-28T15:00:30",
+  "note": "",
   "policy": {
     "kind": "model",
     "model": "models.firsttest:CNN",
     "parameters": 2381345,
     "summary": "CNN(\n  (conv_layers): Sequential(\n    (0): Conv2d(3, 16, kernel_size=(3, 3), stride=(2, 2), padding=(1, 1))\n    (1): ReLU()\n    (2): MaxPool2d(kernel_size=2, stride=2, padding=0, dilation=1, ceil_mode=False)\n    (3): Conv2d(16, 32, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))\n    (4): ReLU()\n    (5): MaxPool2d(kernel_size=2, stride=2, padding=0, dilation=1, ceil_mode=False)\n  )\n  (linear_head): Sequential(\n    (0): Flatten(start_dim=1, end_dim=-1)\n    (1): Linear(in_features=4608, out_features=512, bias=True)\n    (2): ReLU()\n    (3): Linear(in_features=512, out_features=32, bias=True)\n    (4): ReLU()\n    (5): Linear(in_features=32, out_features=1, bias=True)\n  )\n)",
-    "checkpoint": "firsttest.pth",
-    "checkpoint_sha256": "78d27f250b9cb84f8f649f5bb266819c22e12ace110812be0a2022996a437f74",
-    "checkpoint_modified": "2026-11-18T14:16:42"
+    "checkpoint": "models/checkpoints/firsttest.pth",
+    "checkpoint_sha256": "2dce1b2aa61b2a56a7f55dcc055fb04335d4965e86c5c350415203142da386bb",
+    "checkpoint_modified": "2026-11-27T19:54:14"
   },
-  "training": null,
+  "training": {
+    "model": "models.firsttest:CNN",
+    "data": "data/plain",
+    "all_data": false,
+    "test_frac": 0.2,
+    "train_episodes": 49,
+    "train_frames": 70055,
+    "test_episodes": 12,
+    "epochs": 10,
+    "lr": 0.001,
+    "batch_size": 128,
+    "seed": 0,
+    "history": [
+      {
+        "epoch": 1,
+        "train_loss": 0.0006213460961974631,
+        "test_loss": 6.017649527959238e-05
+      },
+      {
+        "epoch": 2,
+        "train_loss": 6.294990628430906e-05,
+        "test_loss": 7.111072170209637e-05
+      },
+      {
+        "epoch": 3,
+        "train_loss": 5.003691600314019e-05,
+        "test_loss": 4.158887127737721e-05
+      },
+      {
+        "epoch": 4,
+        "train_loss": 4.6215828119884e-05,
+        "test_loss": 4.526997995380884e-05
+      },
+      {
+        "epoch": 5,
+        "train_loss": 4.309562457348649e-05,
+        "test_loss": 3.4144785973033385e-05
+      },
+      {
+        "epoch": 6,
+        "train_loss": 3.909633001290308e-05,
+        "test_loss": 4.2618160298170446e-05
+      },
+      {
+        "epoch": 7,
+        "train_loss": 3.714024660107531e-05,
+        "test_loss": 3.5506482995746624e-05
+      },
+      {
+        "epoch": 8,
+        "train_loss": 3.6627585359383374e-05,
+        "test_loss": 3.66145574010136e-05
+      },
+      {
+        "epoch": 9,
+        "train_loss": 3.5638338019857886e-05,
+        "test_loss": 4.1216361992643875e-05
+      },
+      {
+        "epoch": 10,
+        "train_loss": 3.435294446763778e-05,
+        "test_loss": 3.406033940025055e-05
+      }
+    ],
+    "trained_at": "2026-11-27T19:54:14"
+  },
   "eval": {
+    "split": "dev",
     "seeds": [
       0,
       1,
@@ -23,7 +89,47 @@
       6,
       7,
       8,
-      9
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49
     ],
     "env_id": "CarRacingObstacles-v0",
     "target_speed": 35.0,
@@ -34,64 +140,65 @@
     "sampling_seed": null
   },
   "code": {
-    "commit": "cce34375c1036ebcc66e8d65dfa9c96b1877c04a",
+    "commit": "3a6f1314906de5d1609a6498b8cba0aa6834ee76",
     "dirty": true
   },
   "metrics": {
     "tiles_frac": {
-      "mean": 0.8815640040031963,
-      "low": 0.7089759584232151,
-      "high": 1.0541520495831775,
-      "n": 10
+      "mean": 0.881271910208458,
+      "low": 0.8172029282028767,
+      "high": 0.9453408922140393,
+      "n": 50
     },
     "wheels_on_road": {
-      "mean": 3.263470192819105,
-      "low": 2.8897079467150046,
-      "high": 3.6372324389232054,
-      "n": 10
+      "mean": 3.642276815909036,
+      "low": 3.4751617399851598,
+      "high": 3.8093918918329126,
+      "n": 50
     },
     "hit_rate": {
-      "mean": 0.37209302325581395,
-      "low": 0.2437613889377433,
-      "high": 0.5214046173472684,
-      "n": 43
+      "mean": 0.5023255813953489,
+      "low": 0.43603923659190846,
+      "high": 0.5685302785277032,
+      "n": 215
     },
     "center_dev": {
-      "mean": 0.7357001015154928,
-      "low": 0.5840428585143881,
-      "high": 0.8873573445165975,
-      "n": 10
+      "mean": 1.0279868743348477,
+      "low": 0.3436610775519079,
+      "high": 1.7123126711177874,
+      "n": 50
     },
     "jerk": {
-      "mean": 0.006337865123335132,
-      "low": 0.005888954111872913,
-      "high": 0.006786776134797351,
-      "n": 10
+      "mean": 0.005524810206518241,
+      "low": 0.0052250350036798865,
+      "high": 0.005824585409356595,
+      "n": 50
     },
     "straight_steer": {
-      "mean": 0.06387493162102517,
-      "low": 0.059110071169012623,
-      "high": 0.06863979207303772,
-      "n": 10
+      "mean": 0.049776270325619904,
+      "low": 0.04611821459978318,
+      "high": 0.05343432605145663,
+      "n": 50
     },
     "first_offroad_step": {
-      "mean": 146.4,
-      "low": -34.154434901684596,
-      "high": 326.95443490168464,
-      "n": 10,
-      "never_left": 0
+      "mean": 1007.92,
+      "low": 870.2532099699704,
+      "high": 1145.5867900300295,
+      "n": 50,
+      "never_left": 23
     },
     "left_frac": {
-      "mean": 0.9615384615384616,
-      "low": 0.811068230080416,
-      "high": 0.9931781910230102,
-      "n": 26
+      "mean": 0.20754716981132076,
+      "low": 0.14124543675119416,
+      "high": 0.294305392807006,
+      "n": 106
     }
   },
   "end_reasons": {
-    "time_limit": 6,
-    "off_playfield": 1,
-    "lap_finished": 3
+    "stalled": 4,
+    "lap_finished": 37,
+    "off_playfield": 8,
+    "lap_incomplete": 1
   },
   "steer_hist": {
     "edges": [
@@ -148,23 +255,23 @@
       0,
       0,
       0,
-      0,
-      0,
-      26,
-      93,
-      151,
-      394,
-      1124,
-      1695,
-      2937,
-      3388,
-      3431,
-      2963,
-      1479,
-      151,
-      160,
-      11,
-      0,
+      5,
+      153,
+      336,
+      800,
+      1053,
+      1296,
+      2341,
+      4455,
+      9803,
+      12832,
+      26402,
+      7431,
+      2471,
+      1193,
+      490,
+      126,
+      14,
       0,
       0,
       0,

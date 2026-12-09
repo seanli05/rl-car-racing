@@ -10,11 +10,15 @@ printed after each one.
 
 Keys: Space pauses, Enter skips to the next track, Esc quits.
 
-  .venv/bin/python -m model_testing.watch models.firsttest:CNN firsttest.pth
-  .venv/bin/python -m model_testing.watch models.firsttest:CNN firsttest.pth --seed 5 --fps 25 --view obs
+  .venv/bin/python -m model_testing.watch firsttest
+  .venv/bin/python -m model_testing.watch firsttest --seed 5 --fps 25 --view obs
+
+The name is a checkpoint saved by models/train.py: it loads models/checkpoints/<name>.pth, and reads
+the model class from <name>.json (the sidecar), so you don't have to type it.
 """
 
 import argparse
+import json
 
 import gymnasium as gym
 import numpy as np
@@ -25,7 +29,7 @@ from il.episodes import end_reason
 from il.speed_control import TARGET_SPEED, SpeedControl
 from il.teleop import BAR_H, FIRST_TRAIN_SEED, VIEW_H, VIEW_W, draw
 from models.dataset import preprocess
-from models.train import make_model
+from models.train import CHECKPOINTS_DIR, make_model
 
 
 def load_policy(spec, checkpoint, device):
@@ -40,17 +44,32 @@ def load_policy(spec, checkpoint, device):
     return model.to(device).eval()  # eval(): dropout/batchnorm switch to inference behavior
 
 
+def load_checkpoint(name, device):
+    """models/checkpoints/<name>.pth, with the class and training settings from <name>.json.
+
+    Returns (model, checkpoint path, sidecar dict).
+    """
+    checkpoint = CHECKPOINTS_DIR / f"{name}.pth"
+    if not checkpoint.exists():
+        names = sorted(p.stem for p in CHECKPOINTS_DIR.glob("*.pth"))
+        raise SystemExit(f"no {checkpoint}; available: {', '.join(names) or 'none'}")
+    sidecar = json.loads(checkpoint.with_suffix(".json").read_text())
+    return load_policy(sidecar["model"], checkpoint, device), checkpoint, sidecar
+
+
 @torch.no_grad()  # inference only: don't build the graph for backprop
 def act(model, obs, device):
     x = preprocess(obs).unsqueeze(0).to(device)  # (1, 3, 96, 96): a batch of one frame
-    steer = float(np.clip(model(x).item(), -1.0, 1.0))  # MSE outputs are unbounded; the env isn't
+    # Models whose forward() outputs distribution parameters (e.g. models/mog.py) turn them into
+    # one steering value in predict(); MSE models' forward() already is the steering.
+    out = model.predict(x) if hasattr(model, "predict") else model(x)
+    steer = float(np.clip(out.item(), -1.0, 1.0))  # outputs are unbounded; the env isn't
     return np.array([steer], dtype=np.float32)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("model", help='model class as "module:Class", e.g. models.firsttest:CNN')
-    parser.add_argument("checkpoint", help="state_dict file saved with torch.save, e.g. firsttest.pth")
+    parser.add_argument("name", help="checkpoint name: models/checkpoints/<name>.pth")
     parser.add_argument("--seed", type=int, default=0, help=f"first evaluation seed (0-{FIRST_TRAIN_SEED - 1})")
     parser.add_argument("--fps", type=int, default=50, help="50 = real time; lower to watch closely")
     parser.add_argument("--target-speed", type=float, default=TARGET_SPEED)
@@ -61,7 +80,7 @@ if __name__ == "__main__":
         parser.error(f"--seed must be an evaluation seed, 0-{FIRST_TRAIN_SEED - 1}")
 
     device = torch.accelerator.current_accelerator() if torch.accelerator.is_available() else "cpu"
-    model = load_policy(args.model, args.checkpoint, device)
+    model, _, _ = load_checkpoint(args.name, device)
     env = SpeedControl(
         gym.make(
             "CarRacingObstacles-v0", render_mode="rgb_array", max_episode_steps=args.max_episode_steps
@@ -70,7 +89,7 @@ if __name__ == "__main__":
     )
     pygame.init()
     screen = pygame.display.set_mode((VIEW_W, VIEW_H + BAR_H))
-    pygame.display.set_caption(f"watch {args.model}: Space pauses, Enter next track, Esc quits")
+    pygame.display.set_caption(f"watch {args.name}: Space pauses, Enter next track, Esc quits")
     clock = pygame.time.Clock()
 
     seed, quit = args.seed, False

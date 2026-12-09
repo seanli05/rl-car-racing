@@ -106,18 +106,20 @@ re-simulated from their seeds and saved steering, so the baseline is directly co
 
 ```bash
 python -m models.train models.cnn:CNN --name cnn-v2       # -> models/checkpoints/cnn-v2.pth + .json
-python -m model_testing.evaluate rollout models.cnn:CNN models/checkpoints/cnn-v2.pth --name cnn-v2 --note "what changed"
-python -m model_testing.evaluate rollout models.cnn:CNN models/checkpoints/cnn-v2.pth --name cnn-v2-quick --episodes 10
+python -m model_testing.evaluate rollout cnn-v2 --note "what changed"    # models/checkpoints/cnn-v2.pth -> evals/cnn-v2/
+python -m model_testing.evaluate rollout cnn-v2 --episodes 10             # quick check -> evals/cnn-v2-10ep/
 python -m model_testing.evaluate human data/plain        # the human baseline -> evals/human/
 python -m model_testing.evaluate report                  # table of dev runs + evals/report.png
+python -m dashboard.serve                                 # interactive dashboard of every run: http://localhost:8000
 ```
 
 Every model is evaluated on the same tracks: the `dev` split (seeds 0-49, the default) after every
 training run, and the `test` split (seeds 500-599, `--split test`) only for final claims, so the
 models never get tuned to it. Demos are recorded on seeds >= 1000, so no evaluation track is ever
 a training track. Each episode is one lap: it ends when the car is back at the start (in order),
-whether or not the env counts the lap (> 95% of tiles), so a car never gets a second lap to pick
-up the tiles it missed. A car making no progress for 10 s ends as `stalled`.
+as `lap_finished` with > 95% of tiles and `lap_incomplete` otherwise, so a car never gets a second
+lap to pick up the tiles it missed. (evaluate applies the 95% rule itself: the env, by itself,
+only finishes a lap at 100%.) A car making no progress for 10 s ends as `stalled`.
 
 Metrics: `tiles_frac`, `wheels_on_road` (0-4), `hit_rate` (hits / obstacles reached),
 `center_dev` (mean |offset| / road half-width, outside obstacle zones), `jerk` (mean |change in
@@ -133,8 +135,10 @@ intervals are wide; use `--episodes 50` for results worth logging.
 - `il/` — project code (`obstacles.py`, `speed_control.py`, `tune_speed_control.py`,
   `episodes.py`, `teleop.py`, `replay.py`)
 - `models/` — policy classes, the training dataset and `train.py` (checkpoints go to the
-  git-ignored `models/checkpoints/`); `model_testing/` — watch and evaluate them
-- `evals/` — evaluation runs (metrics + metadata)
+  git-ignored `models/checkpoints/`); `model_testing/` — watch and evaluate them, and
+  collect HG-DAgger corrections (`dagger.py`)
+- `evals/` — evaluation runs (metrics + metadata + a seed-0 clip)
+- `dashboard/` — local web dashboard over `evals/` (`python -m dashboard.serve`)
 - `tests/` — pytest tests
 - `docs/` — figures used in this README, and `commands.md`: a cheat sheet of every command
 - `notes/log.md` — lab notebook

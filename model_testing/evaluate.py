@@ -5,8 +5,8 @@ Commands:
   human    re-drive the demos in a dataset folder with their recorded steering: the baseline
   report   table of runs + evals/report.png (metrics across runs, pass-offset and steering histograms)
 
-  .venv/bin/python -m model_testing.evaluate rollout models.firsttest:CNN firsttest.pth --note "first CNN"
-  .venv/bin/python -m model_testing.evaluate rollout models.firsttest:CNN firsttest.pth --episodes 10  # quick
+  .venv/bin/python -m model_testing.evaluate rollout firsttest --note "first CNN"   # -> evals/firsttest/
+  .venv/bin/python -m model_testing.evaluate rollout firsttest --episodes 10        # -> evals/firsttest-10ep/
   .venv/bin/python -m model_testing.evaluate human data/plain
   .venv/bin/python -m model_testing.evaluate report                 # every dev run + the human baseline
   .venv/bin/python -m model_testing.evaluate report --split test
@@ -18,10 +18,13 @@ Seeds (all inside 0-999, which demos never use; see il/teleop.py's FIRST_TRAIN_S
                  these tracks and make its numbers optimistic. 600-999 stay unused as a reserve.
 
 One lap per episode. An episode ends at the first of:
-  lap_finished    the env's own finish: back at the start with > 95% of tiles visited
-  lap_incomplete  the in-order progress frontier completed a lap but the env didn't count it (< 95%
-                  of tiles). The env would let the car keep driving and collect the tiles it missed
-                  on a second lap; we stop, so every episode is one attempt at one lap.
+  lap_finished    back at the start with > 95% of tiles visited (the env's lap_complete_percent),
+                  or every tile visited (the env ends the episode itself then)
+  lap_incomplete  back at the start (the in-order progress frontier completed a lap) with <= 95%.
+                  We stop either way, so every episode is one attempt at one lap.
+                  Why not leave the 95% rule to the env: it checks it only when tile 0 is visited
+                  for the first time, and reset() already visits tile 0 (the car starts on it), so
+                  the env alone only ever finishes a lap at 100% of tiles.
   off_playfield   drove off the map (env)
   stalled         the frontier hasn't advanced for STALL_STEPS (stuck, spinning, driving backwards)
   time_limit      safety net (max_episode_steps)
@@ -33,9 +36,10 @@ the env is deterministic, and the car's path is checked against the saved positi
 
 Episodes themselves are not kept. Each run is a folder of small, committed files:
   evals/<name>/run.json       what was evaluated (model summary, checkpoint sha256, training sidecar
-                              <checkpoint>.json if present, git commit, eval config, note) + summary
+                              <checkpoint>.json, git commit, eval config, note) + summary
   evals/<name>/episodes.csv   one row per episode
   evals/<name>/obstacles.csv  one row per obstacle: outcome (left/right/hit/off_road/not_reached), d_obs
+  evals/<name>/seed0.gif      rollout only: the first 10 s of seed 0, for the dashboard (dashboard/)
 run.json records the split and the exact seeds; report only compares runs of one split. A
 state_dict can only be loaded into its class, so evaluate a model right after training it.
 
@@ -77,7 +81,7 @@ from il.episodes import end_reason, env_config, load_episode
 from il.obstacles import MAX_CURVATURE
 from il.replay import make_env as make_env_from_meta
 from il.speed_control import SpeedControl
-from model_testing.watch import act, load_policy
+from model_testing.watch import act, load_checkpoint
 from models.dataset import episode_files
 
 EVALS_DIR = Path("evals")
@@ -98,19 +102,49 @@ T95 = {1: 12.71, 2: 4.30, 3: 3.18, 4: 2.78, 5: 2.57, 6: 2.45, 7: 2.36, 8: 2.31, 
 
 # ---- collecting an episode ----
 
+class Progress:
+    """The one-lap and stall rules of the module docstring, for any loop that steps the env.
+
+    Make one right after env.reset(); call update() after every env.step() the env itself didn't
+    end. It moves the in-order progress frontier from the car's new position and returns
+    "lap_finished" / "lap_incomplete" (back at the start line) or "stalled" (no progress for
+    stall_steps; 0 = never), else None. Used by drive() and model_testing/dagger.py.
+    """
+
+    def __init__(self, env, stall_steps=STALL_STEPS):
+        self.u = env.unwrapped
+        self.track = np.array([(beta, x, y) for _, beta, x, y in self.u.track])
+        self.n = len(self.track)
+        self.stall_steps = stall_steps
+        self.f, self.t, self.last_progress = 0.0, 0, 0
+
+    def update(self):
+        self.t += 1
+        i, frac, _ = centerline(self.track, np.array([self.u.car.hull.position]))
+        before, self.f = self.f, advance(self.f, i[0] + frac[0], self.n)
+        if self.f > before:
+            self.last_progress = self.t
+        if self.f >= self.n:  # back at the start, in order: the env's 95% rule, which it never applies itself
+            lap = self.u.tile_visited_count / self.n > self.u.lap_complete_percent
+            return "lap_finished" if lap else "lap_incomplete"
+        if self.stall_steps and self.t - self.last_progress >= self.stall_steps:
+            return "stalled"
+        return None
+
+
 def drive(env, seed, steer_fn, max_steps=None):
     """Drive one lap, steer_fn(obs, t) choosing the steering; return what the metrics need.
 
     The car's position and wheel contacts are read before each env.step: the same instant the
     steering is chosen, as in il/episodes.py. After each step the progress frontier is updated
-    from the new position, ending the episode as lap_incomplete or stalled (module docstring).
+    from the new position, ending the episode at the start line (lap_finished or
+    lap_incomplete) or as stalled (module docstring).
     """
     obs, _ = env.reset(seed=seed)
     u = env.unwrapped
-    track = np.array([(beta, x, y) for _, beta, x, y in u.track])
-    n = len(track)
+    progress = Progress(env)
     position, steer, wheels = [], [], []
-    reason, t, f, last_progress = None, 0, 0.0, 0
+    reason, t = None, 0
     while reason is None and (max_steps is None or t < max_steps):
         a = float(steer_fn(obs, t))
         position.append(tuple(u.car.hull.position))
@@ -118,23 +152,14 @@ def drive(env, seed, steer_fn, max_steps=None):
         steer.append(a)
         obs, _, terminated, truncated, info = env.step(np.array([a], dtype=np.float32))
         t += 1
-        reason = end_reason(terminated, truncated, info)
-        if reason is None:
-            i, frac, _ = centerline(track, np.array([u.car.hull.position]))
-            f, before = advance(f, i[0] + frac[0], n), f
-            if f > before:
-                last_progress = t
-            if f >= n:
-                reason = "lap_incomplete"  # a full lap in order, but the env didn't finish it
-            elif t - last_progress >= STALL_STEPS:
-                reason = "stalled"
+        reason = end_reason(terminated, truncated, info) or progress.update()
     return {
         "seed": seed,
         "end_reason": reason,  # None if max_steps cut it short (a demo that ended with Enter)
         "position": np.array(position),
         "steer": np.array(steer),
         "wheels_on_road": np.array(wheels),
-        "track": track,
+        "track": progress.track,
         "straight": np.array([u._curvature(i) <= MAX_CURVATURE for i in range(len(u.track))]),
         "tiles_visited": u.tile_visited_count,
         "obstacles": [dict(o) for o in u.obstacles],
@@ -453,13 +478,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("rollout", help="evaluate a model on the seeds of a split")
-    p.add_argument("model", help='model class as "module:Class", e.g. models.firsttest:CNN')
-    p.add_argument("checkpoint", help="state_dict file, e.g. firsttest.pth")
+    p.add_argument("checkpoint", help="checkpoint name: models/checkpoints/<name>.pth (from models.train)")
     p.add_argument("--split", choices=list(SPLITS), default="dev")
     p.add_argument("--episodes", type=int, help="only the first N seeds of the split (e.g. 10: quick check)")
-    p.add_argument("--name", help="run folder name (default: <checkpoint stem>-<date>-<time>)")
+    p.add_argument("--name", help="run folder name (default: the checkpoint name, + -test / -<N>ep)")
     p.add_argument("--note", default="", help='what changed, e.g. "added dropout"')
     p.add_argument("--max-episode-steps", type=int, default=2000)
+    p.add_argument("--no-clip", action="store_true", help="skip the dashboard's seed-0 GIF (~10 s)")
     p = sub.add_parser("human", help="metrics of the human demos (the baseline)")
     p.add_argument("data", nargs="?", default="data/plain")
     p.add_argument("--name", default="human")
@@ -472,31 +497,30 @@ if __name__ == "__main__":
 
     if args.command == "rollout":
         seeds = list(SPLITS[args.split])[: args.episodes]
-        checkpoint = Path(args.checkpoint)
-        name = args.name or f"{checkpoint.stem}-{datetime.datetime.now():%Y%m%d-%H%M}"
+        name = args.name or (args.checkpoint + ("-test" if args.split == "test" else "")
+                             + (f"-{args.episodes}ep" if args.episodes else ""))
         run_dir = EVALS_DIR / name
         if run_dir.exists():
             parser.error(f"{run_dir} already exists: pick another --name")
         device = torch.accelerator.current_accelerator() if torch.accelerator.is_available() else "cpu"
-        model = load_policy(args.model, checkpoint, device)
+        model, checkpoint, sidecar = load_checkpoint(args.checkpoint, device)
         env = SpeedControl(gym.make("CarRacingObstacles-v0", max_episode_steps=args.max_episode_steps))
         episodes = []
         for seed in seeds:
             episodes.append(drive(env, seed, lambda obs, t: act(model, obs, device)[0]))
             print(f"seed {seed}: {episodes[-1]['end_reason']}, {len(episodes[-1]['steer'])} steps")
-        sidecar = checkpoint.with_suffix(".json")  # written by the training script, if it does
         info = {
             "note": args.note,
             "policy": {
                 "kind": "model",
-                "model": args.model,
+                "model": sidecar["model"],
                 "parameters": sum(p.numel() for p in model.parameters()),
                 "summary": str(model),
                 "checkpoint": str(checkpoint),
                 "checkpoint_sha256": sha256(checkpoint),
                 "checkpoint_modified": datetime.datetime.fromtimestamp(checkpoint.stat().st_mtime).isoformat(timespec="seconds"),
             },
-            "training": json.loads(sidecar.read_text()) if sidecar.exists() else None,
+            "training": sidecar,
             "eval": {"split": args.split, "seeds": seeds, **env_config(env), "sampling_seed": None},
         }
         env.close()
@@ -526,5 +550,8 @@ if __name__ == "__main__":
         raise SystemExit
 
     run = save_run(run_dir, episodes, info)
+    if args.command == "rollout" and not args.no_clip:
+        from dashboard.record import GIF_NAME, record_gif  # the dashboard's 10 s clip of seed 0
+        record_gif(model, device, run_dir / GIF_NAME)
     print_table([run])
     print(f"saved {run_dir}")
