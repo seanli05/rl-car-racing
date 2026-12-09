@@ -60,7 +60,10 @@ def load_checkpoint(name, device):
 @torch.no_grad()  # inference only: don't build the graph for backprop
 def act(model, obs, device):
     x = preprocess(obs).unsqueeze(0).to(device)  # (1, 3, 96, 96): a batch of one frame
-    steer = float(np.clip(model(x).item(), -1.0, 1.0))  # MSE outputs are unbounded; the env isn't
+    # Models whose forward() outputs distribution parameters (e.g. models/mog.py) turn them into
+    # one steering value in predict(); MSE models' forward() already is the steering.
+    out = model.predict(x) if hasattr(model, "predict") else model(x)
+    steer = float(np.clip(out.item(), -1.0, 1.0))  # outputs are unbounded; the env isn't
     return np.array([steer], dtype=np.float32)
 
 
