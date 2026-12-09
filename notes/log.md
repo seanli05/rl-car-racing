@@ -228,3 +228,12 @@
   with its end reason. ~10 s per seed. Then drive each with `dagger drive NAME --seed S --record`.
   Smoke runs on cnn-v1-15ep: seeds 1663956440 and 825821019 stalled (2 of 10 mined).
 
+## 2026-12-08: `watch --dist`, the MoG's predicted distribution live
+
+- models/mog.py: `_split` (output layout + sigma floor, `MIN_SIGMA = 0.01`) shared by loss/predict, and
+  `mixture(x) -> (pi, mu, sigma)` for display. Same layers, so mog-v1 checkpoints still load.
+- `watch NAME --dist` (off by default; errors for models without `mixture()`): panel under the bar,
+  model_testing/mixture_panel.py. teleop.draw got `flip=True` (default unchanged for teleop/replay/dagger).
+- First look (3 dev seeds, frames with the car < 20 units from an obstacle): both components sit on top
+  of each other. mog-v1: |mu0 - mu1| max 0.125, median 0.026; smaller weight never above 0.25.
+  mog-v1-7epochs: max 0.14. So far the trained MoGs are effectively unimodal, not splitting left/right.

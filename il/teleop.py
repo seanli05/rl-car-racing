@@ -61,11 +61,12 @@ class TrackpadSteering:
         self.value = 0.0
 
 
-def draw(screen, frame, steer, color=(0, 200, 0), marker=None):
+def draw(screen, frame, steer, color=(0, 200, 0), marker=None, flip=True):
     """Draw a frame (env render or 96x96 obs) scaled to the game area, and the steering bar below.
 
     color fills the bar; marker (a steering value, optional) is drawn as a thin tick on it, e.g. the
-    policy's would-be steering while a human drives (model_testing/dagger.py).
+    policy's would-be steering while a human drives (model_testing/dagger.py). flip=False leaves the
+    display unflipped, for callers that draw more below the bar first (model_testing/watch.py --dist).
     """
     h, w = frame.shape[:2]
     scale = min(VIEW_W / w, VIEW_H / h)
@@ -83,7 +84,8 @@ def draw(screen, frame, steer, color=(0, 200, 0), marker=None):
     if marker is not None:
         mx = cx + int(np.clip(marker, -1.0, 1.0) * half)
         pygame.draw.line(screen, (80, 160, 255), (mx, y - 6), (mx, y + bar_h + 6), 3)
-    pygame.display.flip()
+    if flip:
+        pygame.display.flip()
 
 
 def grab_mouse():

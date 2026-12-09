@@ -12,6 +12,10 @@ Keys: Space pauses, Enter skips to the next track, Esc quits.
 
   .venv/bin/python -m model_testing.watch firsttest
   .venv/bin/python -m model_testing.watch firsttest --seed 5 --fps 25 --view obs
+  .venv/bin/python -m model_testing.watch mog-v1 --dist      # + the predicted distribution, per frame
+
+--dist (off by default; mixture models only, e.g. models/mog.py) adds a panel under the bar with
+the model's steering distribution for the frame on screen: model_testing/mixture_panel.py.
 
 The name is a checkpoint saved by models/train.py: it loads models/checkpoints/<name>.pth, and reads
 the model class from <name>.json (the sidecar), so you don't have to type it.
@@ -30,6 +34,7 @@ from il.speed_control import TARGET_SPEED, SpeedControl
 from il.teleop import BAR_H, FIRST_TRAIN_SEED, VIEW_H, VIEW_W, draw
 from models.dataset import preprocess
 from models.train import CHECKPOINTS_DIR, make_model
+from model_testing.mixture_panel import PANEL_H, MixturePanel, mixture_of
 
 
 def load_policy(spec, checkpoint, device):
@@ -75,12 +80,17 @@ if __name__ == "__main__":
     parser.add_argument("--target-speed", type=float, default=TARGET_SPEED)
     parser.add_argument("--max-episode-steps", type=int, default=2000)
     parser.add_argument("--view", choices=["full", "obs"], default="full", help="obs: what the policy sees")
+    parser.add_argument("--dist", action="store_true",
+                        help="mixture models: show the predicted steering distribution each frame")
     args = parser.parse_args()
     if not 0 <= args.seed < FIRST_TRAIN_SEED:
         parser.error(f"--seed must be an evaluation seed, 0-{FIRST_TRAIN_SEED - 1}")
 
     device = torch.accelerator.current_accelerator() if torch.accelerator.is_available() else "cpu"
-    model, _, _ = load_checkpoint(args.name, device)
+    model, _, sidecar = load_checkpoint(args.name, device)
+    if args.dist and not hasattr(model, "mixture"):
+        parser.error(f"--dist needs a model with a mixture() method; {args.name} is {sidecar['model']}")
+    panel = MixturePanel() if args.dist else None
     env = SpeedControl(
         gym.make(
             "CarRacingObstacles-v0", render_mode="rgb_array", max_episode_steps=args.max_episode_steps
@@ -88,7 +98,7 @@ if __name__ == "__main__":
         target_speed=args.target_speed,
     )
     pygame.init()
-    screen = pygame.display.set_mode((VIEW_W, VIEW_H + BAR_H))
+    screen = pygame.display.set_mode((VIEW_W, VIEW_H + BAR_H + (PANEL_H if panel else 0)))
     pygame.display.set_caption(f"watch {args.name}: Space pauses, Enter next track, Esc quits")
     clock = pygame.time.Clock()
 
@@ -96,8 +106,12 @@ if __name__ == "__main__":
     while not quit:
         obs, info = env.reset(seed=seed)
         steer, steps, paused, reason = 0.0, 0, False, None
+        dist = mixture_of(model, obs, device) if panel else None  # for the obs on screen
         while reason is None:
-            draw(screen, env.render() if args.view == "full" else obs, steer)
+            draw(screen, env.render() if args.view == "full" else obs, steer, flip=panel is None)
+            if panel:
+                panel.draw(screen, *dist)
+                pygame.display.flip()
             clock.tick(args.fps)
             for event in pygame.event.get():
                 if event.type == pygame.QUIT or (
@@ -113,6 +127,8 @@ if __name__ == "__main__":
             action = act(model, obs, device)
             steer = float(action[0])
             obs, reward, terminated, truncated, info = env.step(action)
+            if panel:
+                dist = mixture_of(model, obs, device)
             steps += 1
             reason = end_reason(terminated, truncated, info)
         quit = reason == "user_quit"

@@ -1,0 +1,98 @@
+"""The steering-distribution panel for `watch NAME --dist`: what a mixture model predicts each frame.
+
+Drawn under the steering bar, on the same x-axis (steering -1..+1, pixel-aligned with the bar).
+Each component k is drawn as pi_k * N(steer; mu_k, sigma_k) in its own color, and the white curve is
+their sum: the full mixture density. Colors follow the component index, not the side, so you can
+see whether a component stays "left" or swaps. The yellow line is the steering predict() picks for
+this frame (the mu of the highest-weight component, clipped to [-1, 1] as act() does).
+
+Works with any model that has mixture(x) -> (pi, mu, sigma), each (B, K) (models/mog.py).
+"""
+
+import math
+
+import numpy as np
+import pygame
+import torch
+
+from il.teleop import BAR_H, VIEW_H, VIEW_W
+from models.dataset import preprocess
+
+PANEL_H = 170
+COLORS = [(255, 160, 60), (80, 160, 255), (120, 220, 120), (220, 110, 220)]  # by component index
+TOTAL_COLOR = (255, 255, 255)
+CHOSEN_COLOR = (255, 230, 0)
+# Same x-axis as teleop.draw's steering bar: steering s is at x = CX + s * HALF.
+CX, HALF = VIEW_W // 2, VIEW_W // 2 - 20
+
+
+@torch.no_grad()
+def mixture_of(model, obs, device):
+    """One env observation -> (pi, mu, sigma) as numpy arrays of shape (K,)."""
+    x = preprocess(obs).unsqueeze(0).to(device)
+    return tuple(t[0].cpu().numpy() for t in model.mixture(x))
+
+
+def densities(pi, mu, sigma, xs):
+    """(K, N): pi_k * N(xs; mu_k, sigma_k) for each component k. Their sum over k is the mixture."""
+    pi, mu, sigma = (np.asarray(a, dtype=np.float64)[:, None] for a in (pi, mu, sigma))
+    z = (np.asarray(xs, dtype=np.float64)[None, :] - mu) / sigma
+    return pi * np.exp(-0.5 * z**2) / (sigma * math.sqrt(2 * math.pi))
+
+
+class AutoScale:
+    """Top of the y-axis: jumps up to a taller peak at once, falls back slowly (decay per frame), so
+    curves always fit without the axis jumping every frame."""
+
+    def __init__(self, decay=0.97, floor=0.5):
+        self.decay, self.floor, self.value = decay, floor, floor
+
+    def update(self, peak):
+        self.value = max(peak, self.floor, self.value * self.decay)
+        return self.value
+
+
+class MixturePanel:
+    def __init__(self):
+        self.scale = AutoScale()
+        self.font = None  # created on first draw: needs pygame.font initialized
+        self.xs = np.linspace(-1.0, 1.0, HALF + 1)  # one point per 2 pixels
+        self.px = CX + self.xs * HALF
+
+    def draw(self, screen, pi, mu, sigma):
+        if self.font is None:
+            self.font = pygame.font.SysFont(None, 20)
+        top = VIEW_H + BAR_H
+        plot_top, plot_bottom = top + 18, top + PANEL_H - 30
+        pygame.draw.rect(screen, (20, 20, 20), (0, top, VIEW_W, PANEL_H))
+
+        comps = densities(pi, mu, sigma, self.xs)
+        total = comps.sum(axis=0)
+        ymax = self.scale.update(float(total.max()))
+
+        def points(ys):
+            y = plot_bottom - np.minimum(ys / ymax, 1.0) * (plot_bottom - plot_top)
+            return list(zip(self.px.tolist(), y.tolist()))
+
+        # axis and ticks at -1, -0.5, 0, 0.5, 1 (0 in the bar's white)
+        pygame.draw.line(screen, (90, 90, 90), (CX - HALF, plot_bottom), (CX + HALF, plot_bottom))
+        for s in (-1.0, -0.5, 0.0, 0.5, 1.0):
+            x = CX + int(s * HALF)
+            pygame.draw.line(screen, (90, 90, 90), (x, plot_bottom), (x, plot_bottom + 4))
+            if s == 0.0:
+                pygame.draw.line(screen, (60, 60, 60), (x, plot_top), (x, plot_bottom))
+
+        for k, ys in enumerate(comps):
+            pygame.draw.lines(screen, COLORS[k % len(COLORS)], False, points(ys), 2)
+        pygame.draw.lines(screen, TOTAL_COLOR, False, points(total), 1)
+
+        chosen = float(np.clip(mu[int(np.argmax(pi))], -1.0, 1.0))
+        x = CX + int(chosen * HALF)
+        pygame.draw.line(screen, CHOSEN_COLOR, (x, plot_top - 4), (x, plot_bottom + 6), 2)
+
+        # numbers: the y-axis top, then pi / mu / sigma per component, in its color
+        screen.blit(self.font.render(f"density axis 0-{ymax:.1f}", True, (150, 150, 150)), (8, top + 2))
+        y_text = top + PANEL_H - 20
+        for k in range(len(pi)):
+            label = f"#{k}  pi {pi[k]:.2f}  mu {mu[k]:+.2f}  sigma {sigma[k]:.3f}"
+            screen.blit(self.font.render(label, True, COLORS[k % len(COLORS)]), (8 + k * 260, y_text))

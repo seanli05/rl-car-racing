@@ -40,7 +40,13 @@ changes, the checkpoint can't be evaluated again.
 
 .venv/bin/python -m model_testing.watch firsttest                  # models/checkpoints/firsttest.pth, live
 .venv/bin/python -m model_testing.watch firsttest --seed 5 --fps 25 --view obs
+.venv/bin/python -m model_testing.watch mog-v1 --dist              # + the predicted steering distribution
 ```
+
+`--dist` (off by default, mixture models only: `models/mog.py`) adds a panel under the steering bar,
+on the same x-axis: each Gaussian component as weight x density in its own color, their sum (the full
+mixture) in white, and a yellow line at the steering `predict()` picks. The numbers are each
+component's pi / mu / sigma. Pause (Space) before an obstacle to read them.
 
 `watch` keys: **Space** pauses, **Enter** skips to the next track, **Esc** quits. `--seed` picks the
 first evaluation track (0-999), so you can watch exactly the track where an eval run went wrong.
