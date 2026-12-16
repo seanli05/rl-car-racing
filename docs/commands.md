@@ -143,6 +143,23 @@ first evaluation track (0-999), so you can watch exactly the track where an eval
   `lap_incomplete` (back at the start with <= 95%), `off_playfield`, `stalled` (no progress for
   10 s), `time_limit` (safety net).
 
+## Chunking check (`model_testing/chunk_check.py`)
+
+Offline, no training: is a chunk of the next H steering values (or of the lateral displacement)
+bimodal left/right at obstacle decision frames (rel -40..-20 before the box)? Fits a 2-component
+diagonal MoG per target and horizon, and prints how well its components line up with the pass side.
+
+```bash
+.venv/bin/python -m model_testing.chunk_check                       # all demos in data/plain -> table + evals/chunk_check.png (~6 min)
+.venv/bin/python -m model_testing.chunk_check --cache /tmp/cc.npz   # replay once, rerun in seconds
+.venv/bin/python -m model_testing.chunk_check --episodes 51         # only the first 51 demos (evals/human's set)
+.venv/bin/python -m model_testing.chunk_check --horizons 20 40 60 --rel -40 -20 --out evals/cc.png
+```
+
+- `align` = unsupervised component vs side (0.5 = none, 1 = perfect); `lda` = the labeled upper
+  bound (episode-split CV). The mixture is unconditional over pooled tracks: a conservative proxy
+  for the image-conditioned head.
+
 ## Dashboard (`dashboard/`)
 
 ```bash

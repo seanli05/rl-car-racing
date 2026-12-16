@@ -237,3 +237,36 @@
 - First look (3 dev seeds, frames with the car < 20 units from an obstacle): both components sit on top
   of each other. mog-v1: |mu0 - mu1| max 0.125, median 0.026; smaller weight never above 0.25.
   mog-v1-7epochs: max 0.14. So far the trained MoGs are effectively unimodal, not splitting left/right.
+
+## 2026-12-16: chunking check: are action chunks bimodal at obstacles?
+
+- model_testing/chunk_check.py (offline, no training). Decision frames = rel -40..-20 before every
+  clean pass; targets per H: next-H steering, lateral displacement d[t+1..t+H] - d[t], and the 1-D
+  steering sum. Unsupervised 2-comp diagonal MoG (numpy EM, 10 restarts, relative variance floor);
+  `align` = component vs side (0.5 = none); `lda` = labeled upper bound, 5-fold split by episode.
+  evaluate.py: the arc-length code moved into `obstacle_rel()` (episode_metrics unchanged, tests pass).
+- data/plain now has 75 demos (24 recorded after evals/human): 371 passes (193 L / 178 R), ~10.4k
+  frames. `--episodes 51` reproduces evals/human's 134/117. Numbers below: all 75 (first 51 in brackets).
+
+  | H  | reach rel | steer align / lda     | lateral align / lda   | sum align / lda / sign      |
+  |----|-----------|-----------------------|-----------------------|-----------------------------|
+  | 10 | -23       | 0.62 / 0.71 (0.60/0.70) | 0.62 / 0.69 (0.65/0.70) | 0.52 / 0.69 / 0.69        |
+  | 20 | -16       | 0.75 / 0.81 (0.73/0.78) | 0.68 / 0.83 (0.69/0.82) | 0.52 / 0.79 / 0.80 (w 0.03) |
+  | 40 | -2        | 0.77 / 0.87 (0.75/0.86) | 0.86 / 0.98 (0.85/0.98) | 0.52 / 0.68 / 0.68        |
+  | 60 | +12       | 0.94 / 0.98 (0.94/0.97) | 0.96 / 0.99 (0.96/0.98) | 0.57 / 0.73 / 0.25 (flipped) |
+
+  reach rel = median rel at t+H: H 40 just reaches the box, H 60 goes ~12 units past it.
+- Sanity: per-frame steering at decision frames: left -0.030, right -0.004 (std 0.075/0.084);
+  background said -0.03 / +0.01. 20-step sum: left -0.87, right +0.44 (51 demos: -0.82 / +0.39),
+  vs the earlier -0.86 / +0.65: left matches, right passes come out weaker. Sign agreement 0.80
+  (51: 0.77). Not chased down: likely a different frame selection in the earlier quick analysis.
+- Read: the sum is a bad target (mixture ~collapses, w_min 0.03 at H 20; at H 60 the steer-back
+  flips its sign). Vectors work: from H 40 the mixture splits ~50/50 and finds the side on its own
+  (weights 0.47-0.53). Lateral beats steering at H 40 (0.86 vs 0.77; lda 0.98 vs 0.87); at H 60
+  both ~0.95. H 60 steps = ~1.7 s at 35 fps, from the decision frame to just past the box.
+- Caveat: unconditional mixture over frames pooled from different tracks; the real head sees the
+  image (upcoming curves etc.), so this is a conservative proxy. Lateral separating the sides is
+  partly by construction (the side is the sign of d at the box), and none of this says the image
+  predicts the side at the decision frame: the next step is the chunked head itself.
+- Next: chunked MoG with H ~ 40-60. Steering chunks at H 60 are directly executable; lateral needs
+  a controller (or use it as an auxiliary target) but separates at H 40 already.

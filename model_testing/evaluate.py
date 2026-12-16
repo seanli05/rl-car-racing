@@ -222,6 +222,17 @@ def frontier(s, n):
     return out
 
 
+def obstacle_rel(track, i, u, obstacles):
+    """Distance along the track (arc length) from each obstacle, per step: a list of (T,) arrays.
+
+    i, u are centerline()'s; rel < 0 = before the box, 0 = alongside, wrapped to [-lap/2, lap/2).
+    """
+    seg_len = np.linalg.norm(np.roll(track[:, 1:], -1, axis=0) - track[:, 1:], axis=1)
+    start = np.concatenate([[0.0], np.cumsum(seg_len)[:-1]])  # arc length at each track point
+    arc, lap = start[i] + u * seg_len[i], seg_len.sum()
+    return [(arc - start[o["track_idx"]] + lap / 2) % lap - lap / 2 for o in obstacles]
+
+
 def episode_metrics(ep):
     """One episode -> (row of per-episode metrics, list of per-obstacle rows)."""
     track, pos, steer, wheels = ep["track"], ep["position"], ep["steer"], ep["wheels_on_road"]
@@ -229,12 +240,8 @@ def episode_metrics(ep):
     i, u, d = centerline(track, pos)
 
     # Obstacle zones, by distance along the track (arc length) from each obstacle.
-    seg_len = np.linalg.norm(np.roll(track[:, 1:], -1, axis=0) - track[:, 1:], axis=1)
-    start = np.concatenate([[0.0], np.cumsum(seg_len)[:-1]])  # arc length at each track point
-    arc, lap = start[i] + u * seg_len[i], seg_len.sum()
     zone = np.zeros(T, dtype=bool)
-    for o in ep["obstacles"]:
-        rel = (arc - start[o["track_idx"]] + lap / 2) % lap - lap / 2  # wrapped to [-lap/2, lap/2)
+    for rel in obstacle_rel(track, i, u, ep["obstacles"]):
         zone |= (rel >= -ZONE_BEFORE) & (rel <= ZONE_AFTER)
 
     f = frontier(i + u, n)
