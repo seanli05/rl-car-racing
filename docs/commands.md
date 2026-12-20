@@ -43,6 +43,12 @@ changes, the checkpoint can't be evaluated again.
 .venv/bin/python -m model_testing.watch mog-v1 --dist              # + the predicted steering distribution
 ```
 
+Action-chunking models (`HORIZON = H` in the class, e.g. `models/mog_action_chunking.py`) predict
+H actions at once. `--horizon N` (on `watch`, `evaluate rollout`, `dagger drive`, `dagger mine`)
+executes the first N of each chunk, then predicts again; default: the model's H, the whole chunk.
+`evaluate rollout` adds `-h<N>` to the run name when it's given and records it in `run.json`
+(`eval.horizon`). Single-action models only accept `--horizon 1`.
+
 `--dist` (off by default, mixture models only: `models/mog.py`) adds a panel under the steering bar,
 on the same x-axis: each Gaussian component as weight x density in its own color, their sum (the full
 mixture) in white, and a yellow line at the steering `predict()` picks. The numbers are each

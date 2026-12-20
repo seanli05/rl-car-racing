@@ -14,7 +14,10 @@ the human steered. The held-out set and --train-episodes apply to --data alone, 
 always measured on the same plain demos.
 
 The model class must define loss(images, labels), returning the batch-mean loss as a scalar
-tensor; this file only runs the loop. It saves models/checkpoints/<name>.pth (the weights after the
+tensor; this file only runs the loop. Labels are (B, 1) steering, unless the class sets
+HORIZON = H (action chunking, e.g. models/mog_action_chunking.py): then both the training and the
+held-out set are Episodes_AC and labels are (B, H, 1), the action of each frame and the next H - 1.
+The horizon comes only from the class, so the head and its labels can't disagree. It saves models/checkpoints/<name>.pth (the weights after the
 last epoch) and <name>.json (the settings and per-epoch losses), which model_testing/evaluate.py
 copies into its run.
 """
@@ -29,7 +32,7 @@ import torch
 from torch.utils.data import DataLoader
 from torch.optim.lr_scheduler import ExponentialLR
 
-from models.dataset import TEST_EPISODES, Episodes, episode_files, split_episodes
+from models.dataset import TEST_EPISODES, Episodes, Episodes_AC, episode_files, split_episodes
 
 CHECKPOINTS_DIR = Path("models/checkpoints")
 
@@ -38,6 +41,21 @@ def make_model(spec):
     """A fresh model from its class name, "module:Class" (e.g. "models.cnn:CNN")."""
     module_name, class_name = spec.split(":")
     return getattr(importlib.import_module(module_name), class_name)()
+
+
+def model_horizon(model):
+    """The model's action-chunk length: its class's HORIZON, or None (labels are single actions)."""
+    horizon = getattr(model, "HORIZON", None)
+    if horizon is not None and not (isinstance(horizon, int) and horizon >= 1):
+        raise ValueError(f"{type(model).__name__}.HORIZON must be a positive int, got {horizon!r}")
+    return horizon
+
+
+def make_dataset(files, horizon, skip_after_takeover=0):
+    """Episodes (labels (1,)) for single-action models, Episodes_AC (labels (horizon, 1)) for chunking."""
+    if horizon is None:
+        return Episodes(files, skip_after_takeover)
+    return Episodes_AC(files, skip_after_takeover, horizon=horizon)
 
 
 @torch.no_grad()  # measuring only: no gradients needed
@@ -63,6 +81,7 @@ def train(spec, name, data="data/plain", epochs=10, lr=1e-3, batch_size=128, tra
     print(f"Running on {device}")
     torch.manual_seed(seed)  # the initial weights and the batch order both come from this seed
     model = make_model(spec).to(device)
+    horizon = model_horizon(model)
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
     scheduler = ExponentialLR(optimizer, gamma=0.8)
 
@@ -74,13 +93,14 @@ def train(spec, name, data="data/plain", epochs=10, lr=1e-3, batch_size=128, tra
     for d in extra_data:
         if not episode_files(d):
             raise ValueError(f"--extra-data {d} has no episodes")
-    train_set = Episodes(train_files + extra_files, skip_after_takeover)
+    train_set = make_dataset(train_files + extra_files, horizon, skip_after_takeover)
     extra_frames = sum(train_set.counts[len(train_files):])
     train_loader = DataLoader(train_set, batch_size=batch_size, shuffle=True)
-    test_loader = DataLoader(Episodes(test_files), batch_size=256) if test_files else None
+    test_loader = DataLoader(make_dataset(test_files, horizon), batch_size=256) if test_files else None
     print(f"train: {len(train_files)} episodes" + (f" + {len(extra_files)} extra" if extra_files else "")
           + f", {len(train_set):,} frames" + (f" ({extra_frames:,} extra)" if extra_files else "")
-          + f" | test: {len(test_files)} episodes")
+          + f" | test: {len(test_files)} episodes"
+          + (f" | action chunks of {horizon} (frames with a full chunk ahead)" if horizon else ""))
 
     history = []
     for epoch in range(1, epochs + 1):
@@ -111,6 +131,9 @@ def train(spec, name, data="data/plain", epochs=10, lr=1e-3, batch_size=128, tra
         "all_data": all_data,
         "train_episodes": len(train_files),  # from --data only; extra_episodes are on top
         "train_frames": len(train_set),  # everything trained on, extra_frames included
+        # action-chunk length (the class's HORIZON), or None: labels were single actions. With
+        # chunks, frames without a full chunk of training frames ahead aren't in train_frames.
+        "horizon": horizon,
         "test_episodes": len(test_files),
         "train_files": [f.stem for f in train_files],
         "test_files": [f.stem for f in test_files],

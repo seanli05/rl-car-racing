@@ -34,6 +34,26 @@ class TinyPolicy(nn.Module):
         return F.mse_loss(self(images), labels)
 
 
+class TinyChunkPolicy(nn.Module):
+    """Predicts a chunk of HORIZON actions; its loss fails on anything but (B, HORIZON, 1) labels."""
+    HORIZON = 5
+
+    def __init__(self):
+        super().__init__()
+        self.net = nn.Sequential(nn.AvgPool2d(8), nn.Flatten(), nn.Linear(3 * 12 * 12, self.HORIZON))
+
+    def forward(self, x):
+        return self.net(x)
+
+    def loss(self, images, labels):
+        assert labels.shape[1:] == (self.HORIZON, 1), f"got labels {tuple(labels.shape)}"
+        return F.mse_loss(self(images), labels.squeeze(-1))
+
+
+class BadHorizonPolicy(TinyPolicy):
+    HORIZON = 0
+
+
 @pytest.fixture(scope="module")
 def data(tmp_path_factory):
     """Five 40-step episodes with smooth steering, saved the way teleop saves them."""
@@ -127,3 +147,24 @@ def test_sidecar_records_the_lr_schedule(data, tmp_path):
     lrs = [h["lr"] for h in sidecar["history"]]
     assert lrs[0] == sidecar["lr"], "epoch 1 trains at the starting rate"
     assert all(a > b for a, b in zip(lrs, lrs[1:])), "decays every epoch"
+
+
+def test_horizon_from_the_class_chunks_both_sets(data, tmp_path):
+    # TinyChunkPolicy's loss asserts (B, 5, 1) labels, so training and the per-epoch test loss
+    # both fail unless the training and held-out sets are chunked
+    sidecar = train("tests.test_train:TinyChunkPolicy", "chunk", data=data, epochs=2, lr=1e-2,
+                    batch_size=16, device="cpu", out_dir=tmp_path, test_episodes=1)
+    assert sidecar["horizon"] == 5
+    assert sidecar["train_frames"] == 4 * (40 - 4), "each 40-frame episode loses its last H - 1 frames"
+    assert all(h["test_loss"] is not None for h in sidecar["history"])
+
+
+def test_no_horizon_trains_on_single_actions(data, tmp_path):
+    assert run(data, tmp_path)["horizon"] is None
+
+
+def test_bad_horizon_is_an_error(data, tmp_path):
+    with pytest.raises(ValueError, match="HORIZON"):
+        train("tests.test_train:BadHorizonPolicy", "bad", data=data, epochs=1, device="cpu",
+              out_dir=tmp_path, test_episodes=1)
+

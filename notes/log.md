@@ -270,3 +270,14 @@
   predicts the side at the decision frame: the next step is the chunked head itself.
 - Next: chunked MoG with H ~ 40-60. Steering chunks at H 60 are directly executable; lateral needs
   a controller (or use it as an auxiliary target) but separates at H 40 already.
+
+## 2026-12-19: action chunking, training and driving
+
+- models/dataset.py: Episodes_AC (labels (H, 1): a frame's action and the next H - 1). Only frames
+  with H training frames ahead, cut per episode; from DAgger episodes only inside >= H-frame human
+  stretches (14 DAgger episodes: 194 of 1,135 human frames qualify at H = 60).
+- models/train.py reads HORIZON from the model class: Episodes_AC for both training and held-out
+  sets, sidecar "horizon" (null for single-action models).
+- model_testing/watch.py: Actor replaces per-step act() in watch / evaluate rollout / dagger / the
+  dashboard clip. Executes the first --horizon actions of each chunk (default: the model's H), resets
+  each episode and, in dagger drive, every frame while the human steers. act() kept as a one-step shortcut.
