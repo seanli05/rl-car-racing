@@ -22,7 +22,7 @@ from PIL import Image, ImageDraw
 from dashboard.data import EVALS_DIR, GIF_NAME
 from il.episodes import end_reason
 from il.speed_control import SpeedControl
-from model_testing.watch import act, load_policy
+from model_testing.watch import Actor, load_policy
 
 SEED = 0
 SECONDS = 10
@@ -45,15 +45,17 @@ def frame_with_bar(rgb, steer):
     return out
 
 
-def record_gif(model, device, path, seed=SEED, seconds=SECONDS):
-    """Drive seed `seed` for `seconds` and save the clip (steering bar below). Returns the path."""
+def record_gif(model, device, path, seed=SEED, seconds=SECONDS, horizon=None):
+    """Drive seed `seed` for `seconds` and save the clip (steering bar below). Returns the path.
+    horizon: actions executed per chunk for action-chunking models (watch.Actor; default the model's)."""
     env = SpeedControl(gym.make("CarRacingObstacles-v0", render_mode="rgb_array"))
+    actor = Actor(model, device, horizon)
     obs, _ = env.reset(seed=seed)
     frames, steer = [], 0.0
     for t in range(seconds * ENV_FPS):
         if t % FRAME_EVERY == 0:
             frames.append(frame_with_bar(env.render(), steer))
-        action = act(model, obs, device)
+        action = actor(obs)
         steer = float(action[0])
         obs, _, terminated, truncated, info = env.step(action)
         if end_reason(terminated, truncated, info) is not None:

@@ -55,7 +55,7 @@ from il.speed_control import TARGET_SPEED, SpeedControl
 from il.teleop import BAR_H, FIRST_TRAIN_SEED, FPS, VIEW_H, VIEW_W, TrackpadSteering, draw, grab_mouse
 from model_testing.evaluate import STALL_STEPS, Progress, sha256
 from model_testing.evaluate import drive as run_episode  # headless; drive() below is the interactive loop
-from model_testing.watch import act, load_checkpoint
+from model_testing.watch import Actor, load_checkpoint
 from models.dataset import episode_files
 
 POLICY_COLOR = (0, 200, 0)  # steering bar while the policy drives
@@ -110,6 +110,10 @@ def round_of(folder):
 def drive(args):
     device = torch.accelerator.current_accelerator() if torch.accelerator.is_available() else "cpu"
     model, checkpoint, _ = load_checkpoint(args.name, device)
+    try:
+        actor = Actor(model, device, args.horizon)
+    except ValueError as e:
+        raise SystemExit(f"--horizon: {e}")
     policy_sha256 = sha256(checkpoint)
     env = SpeedControl(
         gym.make(
@@ -130,6 +134,7 @@ def drive(args):
         else:  # --seed: that track first, then count up
             seed, next_seed = next_seed, next_seed + 1
         obs, info = env.reset(seed=seed)
+        actor.reset()
         progress = Progress(env, args.stall_steps)
         wheel.reset()
         pygame.mouse.get_rel()  # discard motion from between episodes
@@ -170,7 +175,11 @@ def drive(args):
                 )
             if paused:
                 continue
-            policy_a = act(model, obs, device)
+            if human:
+                # While you steer, the policy's action (the marker, and the saved policy_action) is a
+                # fresh prediction each frame, so when you hand back it starts a new chunk from here.
+                actor.reset()
+            policy_a = actor(obs)
             obs, step, terminated, truncated, info = dagger_step(env, obs, policy_a, human, wheel, dx)
             steps.append(step)
             steer, policy_steer = float(step["action"][0]), float(policy_a[0])
@@ -223,6 +232,10 @@ def mine(args):
     """Print every mined seed that doesn't end lap_finished; Ctrl-C prints what's done so far."""
     device = torch.accelerator.current_accelerator() if torch.accelerator.is_available() else "cpu"
     model, _, _ = load_checkpoint(args.name, device)
+    try:
+        actor = Actor(model, device, args.horizon)
+    except ValueError as e:
+        raise SystemExit(f"--horizon: {e}")
     # dagger drive's env with its default settings, without rendering: the same track and dynamics
     env = SpeedControl(gym.make("CarRacingObstacles-v0", max_episode_steps=2000), target_speed=TARGET_SPEED)
     seeds = random_training_seeds(args.seeds, np.random.default_rng())
@@ -231,7 +244,7 @@ def mine(args):
     failures, done, start = [], 0, time.time()
     width = len(str(args.seeds))
     try:
-        for seed, reason in mine_seeds(env, seeds, lambda obs, t: act(model, obs, device)[0]):
+        for seed, reason in mine_seeds(env, seeds, actor.steer_fn):
             done += 1
             if reason != "lap_finished":
                 failures.append((seed, reason))
@@ -329,11 +342,15 @@ if __name__ == "__main__":
     d.add_argument("--view", choices=["full", "obs"], default="full", help="obs: what the policy sees")
     d.add_argument("--seed", type=int, default=None,
                    help=f"first track (>= {FIRST_TRAIN_SEED}), then count up; default: a random one each time")
+    d.add_argument("--horizon", type=int, default=None,
+                   help="action-chunking models: actions executed per chunk (default: the model's HORIZON)")
     s = sub.add_parser("stats", help="intervention summary of recorded HG-DAgger folders")
     s.add_argument("folders", nargs="+")
     m = sub.add_parser("mine", help="run a checkpoint headlessly on training seeds, print the failures")
     m.add_argument("name", help="checkpoint name: models/checkpoints/<name>.pth (the one you'll drive with)")
     m.add_argument("--seeds", type=int, required=True, help="how many random training seeds to simulate")
+    m.add_argument("--horizon", type=int, default=None,
+                   help="action-chunking models: actions executed per chunk (default: the model's HORIZON)")
     args = parser.parse_args()
     if args.command == "mine" and args.seeds < 1:
         parser.error("--seeds must be at least 1")

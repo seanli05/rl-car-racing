@@ -4,6 +4,7 @@ from torch import nn
 IMG_WIDTH = 96
 IMG_HEIGHT = 96
 K = 2
+MIN_SIGMA = 0.01  # floor on each component's std: stops variance collapse (NLL -> -inf)
 
 class NN(nn.Module):
     def __init__(self):
@@ -43,17 +44,21 @@ class NN(nn.Module):
         x = self.linear_head(x)
         return x
 
+    def _split(self, params):
+        """(B, 3K) raw outputs -> (logits, mu, sigma), each (B, K). The one place the output layout
+        and the sigma floor are defined, so loss, predict and mixture always read them the same way."""
+        weights = params[:, :K]
+        mu = params[:, K:2*K]
+        log_sigma = params[:, 2*K:]
+        sigma = torch.exp(log_sigma).clamp(min=MIN_SIGMA)
+        return weights, mu, sigma
+
     def loss(self, images, labels):
         params = self.forward(images)
-
-        weights = params[:,:K]
-        mu = params[:, K:2*K]
-        log_sigma = params[:,2*K:]
-
+        weights, mu, sigma = self._split(params)
 
         # softmax mixture weights into probs
         mix = torch.distributions.Categorical(logits=weights)
-        sigma = torch.exp(log_sigma).clamp(min=0.01)
         comp = torch.distributions.Normal(loc=mu, scale=sigma)
 
         mog = torch.distributions.MixtureSameFamily(mix, comp)
@@ -63,10 +68,13 @@ class NN(nn.Module):
         return nll.mean()
 
     def predict(self, images):
-        params = self.forward(images)
-        
-        weights = params[:,:K]
-        mu = params[:, K:2*K]
+        weights, mu, _ = self._split(self.forward(images))
 
         idx = weights.argmax(dim=1, keepdim=True)   # (B, 1): best component for each frame
         return mu.gather(1, idx)                    # (B, 1): that component's mu, per frame
+
+    def mixture(self, images):
+        """(pi, mu, sigma), each (B, K): the predicted steering distribution, for display
+        (model_testing/watch.py --dist). pi are the softmaxed mixture weights."""
+        weights, mu, sigma = self._split(self.forward(images))
+        return torch.softmax(weights, dim=1), mu, sigma

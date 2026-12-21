@@ -40,7 +40,22 @@ changes, the checkpoint can't be evaluated again.
 
 .venv/bin/python -m model_testing.watch firsttest                  # models/checkpoints/firsttest.pth, live
 .venv/bin/python -m model_testing.watch firsttest --seed 5 --fps 25 --view obs
+.venv/bin/python -m model_testing.watch mog-v1 --dist              # + the predicted steering distribution
 ```
+
+Action-chunking models (`HORIZON = H` in the class, e.g. `models/mog_action_chunking.py`) predict
+H actions at once. `--horizon N` (on `watch`, `evaluate rollout`, `dagger drive`, `dagger mine`)
+executes the first N of each chunk, then predicts again; default: the model's H, the whole chunk.
+`evaluate rollout` adds `-h<N>` to the run name when it's given and records it in `run.json`
+(`eval.horizon`). Single-action models only accept `--horizon 1`.
+
+`--dist` (off by default, mixture models only: `models/mog.py`) adds a panel under the steering bar,
+on the same x-axis: each Gaussian component as weight x density in its own color, their sum (the full
+mixture) in white, and a yellow line at the steering `predict()` picks. The numbers are each
+component's pi / mu / sigma. Pause (Space) before an obstacle to read them. For action-chunking models the panel plots each
+component's predicted steering trajectory over the chunk instead (x = steps ahead, up = left), with a
++-sigma band, bolder for larger pi; the shaded steps are the ones executed (`--horizon`), and the white
+line is the rest of the chunk the car is executing now.
 
 `watch` keys: **Space** pauses, **Enter** skips to the next track, **Esc** quits. `--seed` picks the
 first evaluation track (0-999), so you can watch exactly the track where an eval run went wrong.
@@ -136,6 +151,23 @@ first evaluation track (0-999), so you can watch exactly the track where an eval
 - Episodes are one lap. End reasons: `lap_finished` (back at the start with > 95% of tiles),
   `lap_incomplete` (back at the start with <= 95%), `off_playfield`, `stalled` (no progress for
   10 s), `time_limit` (safety net).
+
+## Chunking check (`model_testing/chunk_check.py`)
+
+Offline, no training: is a chunk of the next H steering values (or of the lateral displacement)
+bimodal left/right at obstacle decision frames (rel -40..-20 before the box)? Fits a 2-component
+diagonal MoG per target and horizon, and prints how well its components line up with the pass side.
+
+```bash
+.venv/bin/python -m model_testing.chunk_check                       # all demos in data/plain -> table + evals/chunk_check.png (~6 min)
+.venv/bin/python -m model_testing.chunk_check --cache /tmp/cc.npz   # replay once, rerun in seconds
+.venv/bin/python -m model_testing.chunk_check --episodes 51         # only the first 51 demos (evals/human's set)
+.venv/bin/python -m model_testing.chunk_check --horizons 20 40 60 --rel -40 -20 --out evals/cc.png
+```
+
+- `align` = unsupervised component vs side (0.5 = none, 1 = perfect); `lda` = the labeled upper
+  bound (episode-split CV). The mixture is unconditional over pooled tracks: a conservative proxy
+  for the image-conditioned head.
 
 ## Dashboard (`dashboard/`)
 

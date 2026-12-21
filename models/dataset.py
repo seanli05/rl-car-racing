@@ -106,3 +106,61 @@ class Episodes(Dataset):
         feature = preprocess(self.features[idx])  # (3, 96, 96), HUD blacked out
         label = torch.from_numpy(self.labels[idx]).float()  # (1,) steering
         return (feature, label)
+
+
+
+HORIZON = 60  # action chunk length: each frame's label is its own action and the next 59
+
+
+def chunk_starts(keep, horizon):
+    """Indices t where keep[t : t + horizon] is all True: frames with a full chunk of training
+    labels ahead of them, inside this one episode.
+
+    Plain demos (keep all True): every frame but the last horizon - 1. HG-DAgger episodes: only
+    frames inside a run of >= horizon consecutive kept (human-steered) frames, and not its last
+    horizon - 1, so a chunk never contains a policy-driven frame.
+    """
+    if len(keep) < horizon:
+        return np.empty(0, dtype=int)
+    full = np.lib.stride_tricks.sliding_window_view(keep, horizon).all(axis=1)  # (T - horizon + 1,)
+    return np.flatnonzero(full)
+
+
+class Episodes_AC(Dataset):
+    """Frames and action-chunk labels from a list of episode files (default: all of data/plain).
+
+    The label of frame t is the actions of frames t .. t + horizon - 1, shape (horizon, 1). Only
+    frames with a full chunk of training frames ahead are loaded (chunk_starts), and chunks are cut
+    per episode, so one never runs into the next episode. From HG-DAgger episodes that means only
+    frames inside long enough human-steered stretches (training_frames, after skip_after_takeover).
+    self.counts[i] is the number of frames loaded from self.files[i].
+    """
+
+    def __init__(self, files=None, skip_after_takeover=0, horizon=HORIZON):
+        self.files = list(files) if files is not None else episode_files()
+        if not self.files:
+            raise ValueError("Episodes_AC got no episode files")
+        self.horizon = horizon
+
+        f, l, self.counts = [], [], []
+        for path in self.files:
+            arrays, meta = load_episode(path)
+            keep = training_frames(arrays, skip_after_takeover)
+            starts = chunk_starts(keep, horizon)
+            window = starts[:, None] + np.arange(horizon)  # (n, horizon) frame indices of each chunk
+            f.append(arrays["obs"][starts])
+            l.append(arrays["action"][window])  # (n, horizon, 1)
+            self.counts.append(len(starts))
+
+        self.features = np.concatenate(f)  # (N, 96, 96, 3) uint8
+        self.labels = np.concatenate(l)    # (N, horizon, 1) float32
+        if len(self.features) == 0:
+            raise ValueError(f"no frame in these episodes has {horizon} training frames ahead of it")
+
+    def __len__(self):
+        return len(self.features)
+
+    def __getitem__(self, idx):
+        feature = preprocess(self.features[idx])  # (3, 96, 96), HUD blacked out
+        label = torch.from_numpy(self.labels[idx]).float()  # (horizon, 1) steering chunk
+        return (feature, label)

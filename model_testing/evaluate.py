@@ -81,7 +81,7 @@ from il.episodes import end_reason, env_config, load_episode
 from il.obstacles import MAX_CURVATURE
 from il.replay import make_env as make_env_from_meta
 from il.speed_control import SpeedControl
-from model_testing.watch import act, load_checkpoint
+from model_testing.watch import Actor, load_checkpoint
 from models.dataset import episode_files
 
 EVALS_DIR = Path("evals")
@@ -222,6 +222,17 @@ def frontier(s, n):
     return out
 
 
+def obstacle_rel(track, i, u, obstacles):
+    """Distance along the track (arc length) from each obstacle, per step: a list of (T,) arrays.
+
+    i, u are centerline()'s; rel < 0 = before the box, 0 = alongside, wrapped to [-lap/2, lap/2).
+    """
+    seg_len = np.linalg.norm(np.roll(track[:, 1:], -1, axis=0) - track[:, 1:], axis=1)
+    start = np.concatenate([[0.0], np.cumsum(seg_len)[:-1]])  # arc length at each track point
+    arc, lap = start[i] + u * seg_len[i], seg_len.sum()
+    return [(arc - start[o["track_idx"]] + lap / 2) % lap - lap / 2 for o in obstacles]
+
+
 def episode_metrics(ep):
     """One episode -> (row of per-episode metrics, list of per-obstacle rows)."""
     track, pos, steer, wheels = ep["track"], ep["position"], ep["steer"], ep["wheels_on_road"]
@@ -229,12 +240,8 @@ def episode_metrics(ep):
     i, u, d = centerline(track, pos)
 
     # Obstacle zones, by distance along the track (arc length) from each obstacle.
-    seg_len = np.linalg.norm(np.roll(track[:, 1:], -1, axis=0) - track[:, 1:], axis=1)
-    start = np.concatenate([[0.0], np.cumsum(seg_len)[:-1]])  # arc length at each track point
-    arc, lap = start[i] + u * seg_len[i], seg_len.sum()
     zone = np.zeros(T, dtype=bool)
-    for o in ep["obstacles"]:
-        rel = (arc - start[o["track_idx"]] + lap / 2) % lap - lap / 2  # wrapped to [-lap/2, lap/2)
+    for rel in obstacle_rel(track, i, u, ep["obstacles"]):
         zone |= (rel >= -ZONE_BEFORE) & (rel <= ZONE_AFTER)
 
     f = frontier(i + u, n)
@@ -485,6 +492,9 @@ if __name__ == "__main__":
     p.add_argument("--note", default="", help='what changed, e.g. "added dropout"')
     p.add_argument("--max-episode-steps", type=int, default=2000)
     p.add_argument("--no-clip", action="store_true", help="skip the dashboard's seed-0 GIF (~10 s)")
+    p.add_argument("--horizon", type=int, default=None,
+                   help="action-chunking models: actions executed per predicted chunk "
+                        "(default: the model's HORIZON); a run name gets -h<N> when given")
     p = sub.add_parser("human", help="metrics of the human demos (the baseline)")
     p.add_argument("data", nargs="?", default="data/plain")
     p.add_argument("--name", default="human")
@@ -498,16 +508,21 @@ if __name__ == "__main__":
     if args.command == "rollout":
         seeds = list(SPLITS[args.split])[: args.episodes]
         name = args.name or (args.checkpoint + ("-test" if args.split == "test" else "")
-                             + (f"-{args.episodes}ep" if args.episodes else ""))
+                             + (f"-{args.episodes}ep" if args.episodes else "")
+                             + (f"-h{args.horizon}" if args.horizon is not None else ""))
         run_dir = EVALS_DIR / name
         if run_dir.exists():
             parser.error(f"{run_dir} already exists: pick another --name")
         device = torch.accelerator.current_accelerator() if torch.accelerator.is_available() else "cpu"
         model, checkpoint, sidecar = load_checkpoint(args.checkpoint, device)
+        try:
+            actor = Actor(model, device, args.horizon)
+        except ValueError as e:
+            parser.error(str(e))
         env = SpeedControl(gym.make("CarRacingObstacles-v0", max_episode_steps=args.max_episode_steps))
         episodes = []
         for seed in seeds:
-            episodes.append(drive(env, seed, lambda obs, t: act(model, obs, device)[0]))
+            episodes.append(drive(env, seed, actor.steer_fn))
             print(f"seed {seed}: {episodes[-1]['end_reason']}, {len(episodes[-1]['steer'])} steps")
         info = {
             "note": args.note,
@@ -521,7 +536,9 @@ if __name__ == "__main__":
                 "checkpoint_modified": datetime.datetime.fromtimestamp(checkpoint.stat().st_mtime).isoformat(timespec="seconds"),
             },
             "training": sidecar,
-            "eval": {"split": args.split, "seeds": seeds, **env_config(env), "sampling_seed": None},
+            # horizon: actions executed per predicted chunk (None: a single-action model)
+            "eval": {"split": args.split, "seeds": seeds, **env_config(env), "sampling_seed": None,
+                     "horizon": actor.horizon if actor.model_horizon else None},
         }
         env.close()
     elif args.command == "human":
@@ -552,6 +569,6 @@ if __name__ == "__main__":
     run = save_run(run_dir, episodes, info)
     if args.command == "rollout" and not args.no_clip:
         from dashboard.record import GIF_NAME, record_gif  # the dashboard's 10 s clip of seed 0
-        record_gif(model, device, run_dir / GIF_NAME)
+        record_gif(model, device, run_dir / GIF_NAME, horizon=args.horizon)
     print_table([run])
     print(f"saved {run_dir}")
