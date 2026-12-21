@@ -52,7 +52,10 @@ executes the first N of each chunk, then predicts again; default: the model's H,
 `--dist` (off by default, mixture models only: `models/mog.py`) adds a panel under the steering bar,
 on the same x-axis: each Gaussian component as weight x density in its own color, their sum (the full
 mixture) in white, and a yellow line at the steering `predict()` picks. The numbers are each
-component's pi / mu / sigma. Pause (Space) before an obstacle to read them.
+component's pi / mu / sigma. Pause (Space) before an obstacle to read them. For action-chunking models the panel plots each
+component's predicted steering trajectory over the chunk instead (x = steps ahead, up = left), with a
++-sigma band, bolder for larger pi; the shaded steps are the ones executed (`--horizon`), and the white
+line is the rest of the chunk the car is executing now.
 
 `watch` keys: **Space** pauses, **Enter** skips to the next track, **Esc** quits. `--seed` picks the
 first evaluation track (0-999), so you can watch exactly the track where an eval run went wrong.

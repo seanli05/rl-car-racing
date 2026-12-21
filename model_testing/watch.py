@@ -16,7 +16,8 @@ Keys: Space pauses, Enter skips to the next track, Esc quits.
   .venv/bin/python -m model_testing.watch mog-chunk --horizon 10   # chunk models: execute 10 per chunk
 
 --dist (off by default; mixture models only, e.g. models/mog.py) adds a panel under the bar with
-the model's steering distribution for the frame on screen: model_testing/mixture_panel.py.
+the model's steering distribution for the frame on screen: model_testing/mixture_panel.py. For
+action-chunking models it plots each component's predicted steering trajectory instead (ChunkPanel).
 
 The name is a checkpoint saved by models/train.py: it loads models/checkpoints/<name>.pth, and reads
 the model class from <name>.json (the sidecar), so you don't have to type it.
@@ -35,7 +36,7 @@ from il.speed_control import TARGET_SPEED, SpeedControl
 from il.teleop import BAR_H, FIRST_TRAIN_SEED, VIEW_H, VIEW_W, draw
 from models.dataset import preprocess
 from models.train import CHECKPOINTS_DIR, make_model
-from model_testing.mixture_panel import PANEL_H, MixturePanel, mixture_of
+from model_testing.mixture_panel import PANEL_H, ChunkPanel, MixturePanel, mixture_of
 
 
 def load_policy(spec, checkpoint, device):
@@ -136,13 +137,13 @@ if __name__ == "__main__":
     model, _, sidecar = load_checkpoint(args.name, device)
     if args.dist and not hasattr(model, "mixture"):
         parser.error(f"--dist needs a model with a mixture() method; {args.name} is {sidecar['model']}")
-    if args.dist and getattr(model, "HORIZON", None):
-        parser.error("--dist doesn't draw action-chunking models yet (its panel shows one step's distribution)")
     try:
         actor = Actor(model, device, args.horizon)
     except ValueError as e:
         parser.error(str(e))
-    panel = MixturePanel() if args.dist else None
+    panel = None
+    if args.dist:  # chunk models: each component is a trajectory, not one step's distribution
+        panel = ChunkPanel(actor) if actor.model_horizon else MixturePanel()
     env = SpeedControl(
         gym.make(
             "CarRacingObstacles-v0", render_mode="rgb_array", max_episode_steps=args.max_episode_steps

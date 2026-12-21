@@ -78,3 +78,32 @@ def test_panel_draws_off_screen():
     panel = MixturePanel()
     panel.draw(screen, np.array([0.5, 0.5]), np.array([-0.5, 1.7]), np.array([0.01, 0.1]))  # mu off-axis, sharp peak
     assert screen.get_at((VIEW_W // 2, VIEW_H + BAR_H + 1))[:3] == (20, 20, 20)  # panel background
+
+
+def test_separation_is_zero_for_equal_trajectories_and_grows_with_distance():
+    from model_testing.mixture_panel import separation
+    mu, sigma = np.zeros((2, 4)), np.full((2, 4), 0.1)
+    assert separation(mu, sigma) == 0.0
+    mu[0] += 0.1  # 1 sigma apart at each of 4 independent steps -> sqrt(4) = 2
+    assert separation(mu, sigma) == pytest.approx(2.0)
+
+
+def test_chunk_panel_draws_off_screen_with_and_without_a_chunk_in_progress():
+    from model_testing.mixture_panel import ChunkPanel
+    from model_testing.watch import Actor
+    from models.mog_action_chunking import NN as ChunkMoG
+
+    pygame.font.init()
+    torch.manual_seed(0)
+    model = ChunkMoG().eval()
+    actor = Actor(model, "cpu", horizon=10)
+    panel = ChunkPanel(actor)
+    screen = pygame.Surface((VIEW_W, VIEW_H + BAR_H + PANEL_H))
+    obs = np.zeros((96, 96, 3), dtype=np.uint8)
+    pi, mu, sigma = mixture_of(model, obs, "cpu")
+    assert mu.shape == sigma.shape == (2, 60)
+    panel.draw(screen, pi, mu, sigma)  # no chunk yet
+    for _ in range(3):
+        actor(obs)  # 3 of 10 executed: the white line shows the other 7
+    panel.draw(screen, pi, mu, sigma)
+    assert screen.get_at((5, VIEW_H + BAR_H + 1))[:3] == (20, 20, 20)
